@@ -54,12 +54,17 @@ extension KEF {
   /// Scheme as implemented by the Home Assistant KEF integration (EvotecIT/homeassistant-kef).
   static func signedSet(_ path: String, value: Any, at h: String = host,
                         password: String = prefs.string(forKey: "webPassword") ?? "") async -> Bool {
-    func random(_ n: Int) -> Data { var d = Data(count: n); _ = d.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) }; return d }
-    let salt = random(6), saltB64 = salt.base64EncodedString()
+    func random(_ n: Int) -> Data? {
+      var d = Data(count: n)
+      let ok = d.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) } == errSecSuccess
+      return ok ? d : nil
+    }
+    guard let salt = random(6), let iv = random(16) else { log("signed set \(path): no random bytes"); return false }
+    let saltB64 = salt.base64EncodedString()
     let key = Data(SHA256.hash(data: salt + Data(password.utf8)))
     guard let plain = try? JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes]) else { return false }
     // AES-256-CBC, PKCS7, random IV prepended
-    let iv = random(16), pad = 16 - plain.count % 16
+    let pad = 16 - plain.count % 16
     let padded = plain + Data(repeating: UInt8(pad), count: pad)
     var out = Data(count: padded.count + 16); var moved = 0
     let st = out.withUnsafeMutableBytes { o in padded.withUnsafeBytes { p in key.withUnsafeBytes { k in iv.withUnsafeBytes { v in
@@ -159,9 +164,15 @@ final class SpeakerModel: ObservableObject {
   }
 
   private func loadStatic() async {
-    if let n = await KEF.get("settings:/deviceName") as? String { name = n }
-    if (await KEF.get("settings:/kef/host/volumeLimit") as? Bool) == true,
-       let mv = await KEF.get("settings:/kef/host/maximumVolume") as? Int { maxVolume = Double(mv) }
+    // Read everything for this speaker first, and keep it only if it's still the chosen one
+    // (reset() for another speaker may run while these are in flight).
+    let speaker = host
+    let n = await KEF.get("settings:/deviceName", at: speaker) as? String
+    let limited = (await KEF.get("settings:/kef/host/volumeLimit", at: speaker) as? Bool) == true
+    let mv = limited ? await KEF.get("settings:/kef/host/maximumVolume", at: speaker) as? Int : nil
+    guard speaker == host, !staticLoaded else { return }
+    if let n { name = n }
+    if let mv { maxVolume = Double(mv) }
     staticLoaded = true
   }
 
@@ -1188,6 +1199,7 @@ struct SettingsView: View {
   @AppStorage("dockDisplayName", store: prefs) var dockName = ""
   @AppStorage("kvmMode", store: prefs) var kvmPref = false
   @AppStorage("kvmHub", store: prefs) var kvmHubPref = ""
+  @State private var usbTick = 0   // redraws the KVM row when USB devices come and go
   @AppStorage("handoff", store: prefs) var handoffPref = true
   @AppStorage("autoPower", store: prefs) var autoPowerPref = true
   @AppStorage("keepAlive", store: prefs) var keepAlivePref = true
@@ -1228,6 +1240,7 @@ struct SettingsView: View {
     .overlay(alignment: .bottom) {
       if let toast { Toast(text: toast).padding(.bottom, 30).transition(.move(edge: .bottom).combined(with: .opacity)) }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .kefUSBChanged)) { _ in usbTick &+= 1 }
     .onAppear { discovery.scan(); handoffList = handoffDevices; chooseHeadsets = !handoffList.isEmpty; checkSpeaker() }
   }
 
@@ -1272,6 +1285,7 @@ struct SettingsView: View {
   }
 
   var kvmSubtitle: (String, Color?) {
+    _ = usbTick
     if !kvmPref { return ("Monitor switches between computers", nil) }
     if kefOnUSBWithoutHub() { return ("Speaker isn't on the monitor's USB", .orange) }
     if kvmHubPref.isEmpty { return ("Turn the speaker on here to learn its hub", .orange) }
@@ -1614,6 +1628,8 @@ final class MenuBar: NSObject, NSPopoverDelegate {
   private func run(_ c: KEFCommand) {
     // Same guardrail as unlock: away from the desk display, nothing switches the speaker at home.
     guard isDocked() else { log("command \(c.rawValue) ignored: \(deskSwitchedAway() ? "desk is on another computer" : "away from the desk")"); NSSound.beep(); publishStatus(force: true); return }
+    // Waking or going to standby: a source change now could be overwritten by that power change's retries.
+    guard !model.busy else { publishStatus(force: true); return }
     switch c {
     case .on: if !model.isOn { model.setPower(true) }
     case .off: if model.isOn { model.setPower(false) }
@@ -1631,9 +1647,11 @@ final class MenuBar: NSObject, NSPopoverDelegate {
       .compactMap { $0 }.joined(separator: " · ")
     let away = !isDocked(), noSpeaker = host.isEmpty
     let s = KEFShared.Status(name: m.name, reachable: m.reachable && !away && !noSpeaker, on: m.isOn && !away,
-                             pending: m.pending.map { $0 == .waking ? "waking" : "sleeping" },
+                             pending: away ? nil : m.pending.map { $0 == .waking ? "waking" : "sleeping" },
                              source: m.source, handedOff: m.handedOff,
-                             detail: noSpeaker ? "Choose a speaker in KEFControl" : away ? "Away from your desk"
+                             detail: noSpeaker ? "Choose a speaker in KEFControl"
+                               : away ? (deskSwitchedAway() ? "Monitor is on another computer" : "Away from your desk")
+                               : !m.reachable ? (m.loaded ? "Not reachable" : "Connecting…")
                                : m.source == "usb" ? detail : KEFShared.label(m.source),
                              pendingSince: m.pendingSince)
     guard KEFShared.write(s) || force else { return }

@@ -67,7 +67,8 @@ func kefHubSignature() -> String? {
 }
 
 /// Whether the KEF is on USB right now but plugged straight into the Mac (KVM mode can't work then).
-func kefOnUSBWithoutHub() -> Bool {
+func kefOnUSBWithoutHub() -> Bool { cachedUSB("direct") { scanKEFDirect() } }
+private func scanKEFDirect() -> Bool {
   var direct = false
   forEachUSBDevice { d in
     let maker = usbString(d, "USB Vendor Name") ?? "", product = usbString(d, "USB Product Name") ?? ""
@@ -78,8 +79,18 @@ func kefOnUSBWithoutHub() -> Bool {
   return direct
 }
 
+// USB scans walk every device and its parents: cached for a second (Settings redraws often),
+// and dropped at once on any USB change.
+private var usbCache: [String: (at: Date, value: Bool)] = [:]
+private func cachedUSB(_ key: String, _ scan: () -> Bool) -> Bool {
+  if let c = usbCache[key], Date().timeIntervalSince(c.at) < 1 { return c.value }
+  let v = scan(); usbCache[key] = (Date(), v); return v
+}
+extension Notification.Name { static let kefUSBChanged = Notification.Name("kefUSBChanged") }
+
 /// Whether the learned desk hub is connected to this Mac, as a snapshot (no hysteresis).
-func deskHubPresent() -> Bool {
+func deskHubPresent() -> Bool { cachedUSB("hub:" + kvmHub) { scanDeskHub() } }
+private func scanDeskHub() -> Bool {
   let want = kvmHub
   guard !want.isEmpty else { return false }
   var found = false
@@ -139,21 +150,26 @@ func kefVolumeSync(timeout: TimeInterval) -> Int? {
   return out
 }
 
-/// Note the volume while this Mac still has the speaker (on any USB removal: cheap, and only
-/// used if the desk really did switch away).
-func noteVolumeForHandover() {
+/// Note the volume while this Mac still has the speaker: every 10 s while on (kvmPoll), and once more
+/// at any USB removal. That last read must be quick: a slow answer could already be the other Mac's
+/// level, so past 0.5 s the periodic value stands.
+private func readVolume(timeout: TimeInterval) {
   guard kvmMode, active else { return }
   DispatchQueue.global().async {
-    guard let v = kefVolumeSync(timeout: 1.5), v > 0 else { return }
-    DispatchQueue.main.async { prefs.set(v, forKey: "kvmVolume") }
+    guard let v = kefVolumeSync(timeout: timeout), v > 0 else { return }
+    DispatchQueue.main.async { if active { prefs.set(v, forKey: "kvmVolume") } }
   }
 }
+func noteVolumeForHandover() { readVolume(timeout: 0.5) }
+func kvmPoll() { if kvmActive { readVolume(timeout: 2) } }
 /// The desk was switched away: give this Mac's volume back when it returns.
 func markHandedOver() { prefs.set(true, forKey: "kvmHandedOver") }
 /// Volume for a power-on: this Mac's own after a handover, else "Speaker level" (0 = leave alone).
 func powerOnVolume() -> Int {
   defer { prefs.set(false, forKey: "kvmHandedOver") }
   let mine = prefs.integer(forKey: "kvmVolume")
+  // Hub not learned: this power-on may be the display fooling us while the other Mac plays. Don't touch its volume.
+  if kvmMode && kvmHub.isEmpty { return 0 }
   if kvmMode && prefs.bool(forKey: "kvmHandedOver") && mine > 0 {
     log("desk back: restoring this Mac's volume \(mine)")
     return mine
@@ -202,7 +218,10 @@ func watchForOtherComputer() {
       guard !kvmMode, !active, !deskHubPresent() else { return }
       DispatchQueue.global().async {
         guard currentSourceSync(timeout: 2) == "usb" else { return }
-        suggestKVM("and another computer turned it back on through the same hub")
+        DispatchQueue.main.async {
+          guard !kvmMode, !active, !deskHubPresent() else { return }
+          suggestKVM("and another computer turned it back on through the same hub")
+        }
       }
     }
   }
@@ -213,22 +232,46 @@ func watchForOtherComputer() {
 private var usbNotifyPort: IONotificationPortRef?
 private var usbIterators: [io_iterator_t] = []
 private var usbDebounce: DispatchWorkItem?
+private var removalPending = false   // sticky: a later arrival must not shorten a removal's wait
+private var hubWasHere: Bool?        // at the last settled check, to act on real hub transitions only
 
 /// Arrivals settle for 1.5 s; removals wait past the grace period, so a dropout that heals is a no-op.
 private func usbChanged(removed: Bool) {
-  if removed { hubMaybeRemoved(); noteVolumeForHandover() }
+  usbCache = [:]
+  NotificationCenter.default.post(name: .kefUSBChanged, object: nil)   // Settings: KVM row
+  if removed { removalPending = true; hubMaybeRemoved(); noteVolumeForHandover() }
   usbDebounce?.cancel()
-  let w = DispatchWorkItem {
-    if kvmMode { update(isDocked() ? "desk hub here" : "desk switched away") }
-    else if removed && awake && !screenIsLocked() && deskDisplayStillHere() && !deskHubPresent() { suggestKVM("while the monitor stayed connected") }
-  }
+  let w = DispatchWorkItem { usbSettled() }
   usbDebounce = w
-  DispatchQueue.main.asyncAfter(deadline: .now() + (removed ? hubGrace + 0.5 : 1.5), execute: w)
+  DispatchQueue.main.asyncAfter(deadline: .now() + (removalPending ? hubGrace + 0.5 : 1.5), execute: w)
+}
+
+private func usbSettled() {
+  removalPending = false
+  let here = deskHubPresent(), was = hubWasHere
+  hubWasHere = here
+  guard !kvmHub.isEmpty, let was, was != here else {
+    if kvmMode { update("poll") }   // other USB changes: re-check, nothing more
+    return
+  }
+  if kvmMode {
+    update(here ? "desk hub here" : "desk switched away")
+    // The monitor was switched to this Mac while it's locked, asleep or on a headset: no one is
+    // listening, and this Mac now has the desk, so it's the one to turn the speaker off.
+    if here && !active && autoPower {
+      let gen = bumpPowerGen()
+      log("desk switched here while not in use: standby")
+      apiQueue.async { standbyUnlessBusy(attempts: 2, timeout: 5, gen: gen) }
+    }
+  } else if !here && awake && !screenIsLocked() && deskDisplayStillHere() {
+    suggestKVM("while the monitor stayed connected")
+  }
 }
 
 func watchUSB() {
   guard usbNotifyPort == nil, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
   usbNotifyPort = port
+  hubWasHere = kvmHub.isEmpty ? nil : deskHubPresent()
   IONotificationPortSetDispatchQueue(port, .main)
   func drain(_ it: io_iterator_t) { while case let d = IOIteratorNext(it), d != 0 { IOObjectRelease(d) } }
   let added: IOServiceMatchingCallback = { _, it in

@@ -54,6 +54,8 @@ if !prefs.bool(forKey: "migratedFromOldID"),
   prefs.set(true, forKey: "migratedFromOldID")
   if !moved.isEmpty { DispatchQueue.main.async { log("settings moved from com.martin.kefcontrol: \(moved.joined(separator: ", "))") } }
 }
+/// `--render-preview` (README screenshots): draw the UI only, never touch the speaker, output or settings.
+let previewMode = CommandLine.arguments.contains("--render-preview")
 var host: String { prefs.string(forKey: "speakerHost") ?? "" }
 var deviceName: String { prefs.string(forKey: "audioDevice") ?? "" }
 var dockDisplay: String { prefs.string(forKey: "dockDisplay") ?? "" }
@@ -307,7 +309,9 @@ func useSpeaker() {
   forceDefault = true
   let wasActive = active
   update("use speaker")                     // powers on via autoPower if this is a transition
-  if wasActive || !autoPower || !active { apiQueue.async { _ = setSource("usb", attempts: 3) } }
+  // With this decision's gen: a lock or sleep right after must win over these retries.
+  let gen = currentPowerGen()
+  if wasActive || !autoPower || !active { apiQueue.async { _ = setSource("usb", attempts: 3, gen: gen) } }
   wantDefault = true
   reconcile()
 }
@@ -318,6 +322,7 @@ func identityChanged(_ why: String) {
   stopStream()
   unwatchFormat()
   handedOff = false
+  _ = bumpPowerGen()        // retries still running were for the old choice
   active = false            // re-run the power-on path for the new speaker
   log("settings: \(why) (host \(host), device \(deviceName), dock \(dockDisplay.isEmpty ? "any" : dockDisplay))")
   update(why)
@@ -354,6 +359,7 @@ func stopStream() {
 
 /// Reconcile CoreAudio with `active`. Called on device-list changes and on a timer.
 func reconcile() {
+  guard !previewMode else { return }
   if let s = stream, !active || !keepAlive || !isAlive(s.dev) || findDevice() != s.dev { stopStream() }
   let found = findDevice()
   if found != lastSeenDevice {
@@ -391,7 +397,16 @@ func displayKey(_ id: CGDirectDisplayID) -> String {
   return "\(v):\(m):0"
 }
 /// Keys of every connected display (for identical serial-less monitors, all their text serials).
+/// Cached for a second (Settings asks on every redraw); a screen change clears it at once.
+private var displayKeysCache: (at: Date, keys: Set<String>)?
+func displaysChanged() { displayKeysCache = nil }
 func connectedDisplayKeys() -> Set<String> {
+  if let c = displayKeysCache, Date().timeIntervalSince(c.at) < 1 { return c.keys }
+  let keys = scanDisplayKeys()
+  displayKeysCache = (Date(), keys)
+  return keys
+}
+private func scanDisplayKeys() -> Set<String> {
   var keys = Set<String>()
   for s in NSScreen.screens {
     guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
@@ -462,8 +477,9 @@ func standbyUnlessBusy(attempts: Int, timeout: TimeInterval, gen: Int? = nil) ->
 
 /// Single source of truth: speaker on iff awake, our session in front, unlocked and docked.
 func update(_ why: String, syncOff: Bool = false) {
+  guard !previewMode else { return }
   let docked = isDocked(); MainActor.assumeIsolated { menuBar?.dockedChanged(docked) }
-  let want = awake && sessionActive && !screenIsLocked() && isDocked() && !(handoffEnabled && handedOff)
+  let want = awake && sessionActive && !screenIsLocked() && docked && !(handoffEnabled && handedOff)
   if want == active { reconcile(); return }
   active = want
   menuRefresh()
@@ -484,6 +500,11 @@ func update(_ why: String, syncOff: Bool = false) {
     // Only reached if we were on, i.e. we were docked at home moments ago, so the
     // speaker is very likely reachable. If not (e.g. undocked and left), one quick try, then give up.
     if !autoPower {}
+    else if kvmMode && kvmHub.isEmpty {
+      // KVM mode, but this Mac hasn't seen the speaker's hub yet: the display alone can't tell whether
+      // the monitor is on us, and a standby here could cut off the other computer.
+      log("KVM hub not learned yet: standby skipped")
+    }
     else if deskSwitchedAway() {
       // The monitor switched the desk (and the KEF's USB) to another computer, which plays on it now.
       log("desk switched to another computer: speaker left on")
@@ -522,6 +543,7 @@ wnc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object:
 wnc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in sessionActive = true; update("user switched in") }
 // Dock / undock = desk display appears or disappears.
 NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+  displaysChanged()
   update(isDocked() ? "docked" : "undocked")
 }
 
@@ -530,7 +552,7 @@ AudioObjectAddPropertyListenerBlock(systemObject, &devicesAddr, DispatchQueue.ma
 var defaultAddr = addr(kAudioHardwarePropertyDefaultOutputDevice)
 AudioObjectAddPropertyListenerBlock(systemObject, &defaultAddr, DispatchQueue.main) { _, _ in defaultOutputChanged() }
 // Common modes: keeps polling while an alert (e.g. the KVM suggestion) is open.
-RunLoop.main.add(Timer(timeInterval: 10, repeats: true) { _ in update("poll") }, forMode: .common)
+RunLoop.main.add(Timer(timeInterval: 10, repeats: true) { _ in update("poll"); kvmPoll() }, forMode: .common)
 
 _ = NSApplication.shared   // needed before NSScreen / screen-change notifications
 NSApplication.shared.setActivationPolicy(.accessory)
