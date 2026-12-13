@@ -79,12 +79,26 @@ func log(_ s: String) {
 
 // MARK: speaker HTTP API
 /// Synchronous so it completes before the Mac goes to sleep.
+/// Every on/off decision bumps this; a power-on still retrying gives up once a newer decision exists,
+/// so a quick lock or sleep never waits behind it (or gets overtaken by it).
+private let powerLock = NSLock()
+private var _powerGen = 0
+func bumpPowerGen() -> Int { powerLock.lock(); defer { powerLock.unlock() }; _powerGen += 1; return _powerGen }
+func currentPowerGen() -> Int { powerLock.lock(); defer { powerLock.unlock() }; return _powerGen }
+
+func apiURL() -> URL? {
+  guard !host.isEmpty else { return nil }
+  var c = URLComponents(); c.scheme = "http"; c.host = host; c.path = "/api/setData"
+  return c.url
+}
+
 @discardableResult
-func setSource(_ source: String, attempts: Int = 1) -> Bool {
-  guard !host.isEmpty else { return false }
+func setSource(_ source: String, attempts: Int = 1, timeout: TimeInterval = 5, gen: Int? = nil) -> Bool {
+  guard let url = apiURL() else { return false }
   let body = #"{"path":"settings:/kef/play/physicalSource","roles":"value","value":{"type":"kefPhysicalSource","kefPhysicalSource":"\#(source)"}}"#
   for i in 1...attempts {
-    var req = URLRequest(url: URL(string: "http://\(host)/api/setData")!, timeoutInterval: 5)
+    if let gen, gen != currentPowerGen() { log("speaker \(source): superseded"); return false }
+    var req = URLRequest(url: url, timeoutInterval: timeout)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.httpBody = body.data(using: .utf8)
@@ -103,8 +117,8 @@ func setSource(_ source: String, attempts: Int = 1) -> Bool {
 }
 
 func setKefVolume(_ v: Int) {
-  guard !host.isEmpty else { return }
-  var req = URLRequest(url: URL(string: "http://\(host)/api/setData")!, timeoutInterval: 5)
+  guard let url = apiURL() else { return }
+  var req = URLRequest(url: url, timeoutInterval: 5)
   req.httpMethod = "POST"
   req.setValue("application/json", forHTTPHeaderField: "Content-Type")
   req.httpBody = #"{"path":"player:volume","roles":"value","value":{"type":"i32_","i32_":\#(v)}}"#.data(using: .utf8)
@@ -135,7 +149,26 @@ func findDevice() -> AudioObjectID? {
   guard AudioObjectGetPropertyDataSize(systemObject, &a, 0, nil, &size) == noErr else { return nil }
   var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
   guard AudioObjectGetPropertyData(systemObject, &a, 0, nil, &size, &ids) == noErr else { return nil }
-  return ids.first { name($0) == deviceName }
+  if let d = ids.first(where: { name($0) == deviceName }) { return d }
+  // The configured name isn't there (e.g. a new user with an LS50 Wireless II, not an "LSX II"):
+  // adopt the one output made by KEF, if there is exactly one.
+  let kefs = ids.filter { maker($0).uppercased().contains("KEF") && hasOutput($0) }
+  guard kefs.count == 1 else { return nil }
+  let n = name(kefs[0])
+  prefs.set(n, forKey: "audioDevice")
+  log("audio device: using \(n) (made by KEF)")
+  return kefs[0]
+}
+func maker(_ id: AudioObjectID) -> String {
+  var a = addr(kAudioObjectPropertyManufacturer)
+  var m: Unmanaged<CFString>?; var s = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+  guard AudioObjectGetPropertyData(id, &a, 0, nil, &s, &m) == noErr, let m else { return "" }
+  return m.takeRetainedValue() as String
+}
+func hasOutput(_ id: AudioObjectID) -> Bool {
+  var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+  var s: UInt32 = 0
+  return AudioObjectGetPropertyDataSize(id, &a, 0, nil, &s) == noErr && s > 0
 }
 func isAlive(_ id: AudioObjectID) -> Bool {
   var a = addr(kAudioDevicePropertyDeviceIsAlive)
@@ -187,22 +220,26 @@ func scheduleEnforce(_ dev: AudioObjectID) {   // coalesce the burst of change n
 }
 /// Re-lock whenever something (e.g. Music Hi-Res) changes the rate or format.
 var watchedDevice: AudioObjectID = 0
+private var formatListeners: [(obj: AudioObjectID, sel: AudioObjectPropertySelector, block: AudioObjectPropertyListenerBlock)] = []
+
 func watchFormat(_ dev: AudioObjectID) {
-  guard watchedDevice != dev else { return }
+  guard watchedDevice != dev || formatListeners.isEmpty else { return }
+  unwatchFormat()
   watchedDevice = dev
+  let block: AudioObjectPropertyListenerBlock = { _, _ in scheduleEnforce(dev) }   // let it settle, then put it back
   for sel in [kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreamConfiguration] {
     var a = addr(sel)
-    AudioObjectAddPropertyListenerBlock(dev, &a, DispatchQueue.main) { _, _ in
-      // let the change settle, then put it back
-      scheduleEnforce(dev)
-    }
+    if AudioObjectAddPropertyListenerBlock(dev, &a, DispatchQueue.main, block) == noErr { formatListeners.append((dev, sel, block)) }
   }
   if let st = outputStream(dev) {
     var a = addr(kAudioStreamPropertyPhysicalFormat)
-    AudioObjectAddPropertyListenerBlock(st, &a, DispatchQueue.main) { _, _ in
-      scheduleEnforce(dev)
-    }
+    if AudioObjectAddPropertyListenerBlock(st, &a, DispatchQueue.main, block) == noErr { formatListeners.append((st, kAudioStreamPropertyPhysicalFormat, block)) }
   }
+}
+func unwatchFormat() {
+  for l in formatListeners { var a = addr(l.sel); AudioObjectRemovePropertyListenerBlock(l.obj, &a, DispatchQueue.main, l.block) }
+  formatListeners = []
+  watchedDevice = 0
 }
 
 // MARK: output handoff (headset etc.)
@@ -276,7 +313,7 @@ var forceDefault = false
 /// Speaker, audio device or desk display changed in Settings: drop what we hold and re-evaluate.
 func identityChanged(_ why: String) {
   stopStream()
-  watchedDevice = 0
+  unwatchFormat()
   handedOff = false
   active = false            // re-run the power-on path for the new speaker
   log("settings: \(why) (host \(host), device \(deviceName), dock \(dockDisplay.isEmpty ? "any" : dockDisplay))")
@@ -302,6 +339,8 @@ let silence: AudioDeviceIOProc = { _, _, _, _, out, _, _ in
 var active = false          // unlocked & awake: speaker should be on and kept streaming
 var wantDefault = false     // set default output once the device shows up after power-on
 var stream: (dev: AudioObjectID, proc: AudioDeviceIOProcID)?
+var lastSeenDevice: AudioObjectID = 0
+var standbyPending = false  // an async standby is queued but not confirmed (sleep sends one itself)
 
 func stopStream() {
   guard let s = stream else { return }
@@ -313,7 +352,14 @@ func stopStream() {
 /// Reconcile CoreAudio with `active`. Called on device-list changes and on a timer.
 func reconcile() {
   if let s = stream, !active || !keepAlive || !isAlive(s.dev) || findDevice() != s.dev { stopStream() }
-  guard active, let dev = findDevice() else { return }
+  let found = findDevice()
+  if found != lastSeenDevice {
+    // The KEF (re)appeared, e.g. after a quick lock + unlock let a queued standby through: hand it
+    // the output again, as at power-on.
+    if active, found != nil, lastSeenDevice == 0 { wantDefault = true }
+    lastSeenDevice = found ?? 0
+  }
+  guard active, let dev = found else { return }
   if wantDefault { if setOutput || forceDefault { makeDefault(dev) }; wantDefault = false; forceDefault = false }
   watchFormat(dev)
   enforceFormat(dev)
@@ -344,6 +390,14 @@ func isDocked() -> Bool {
 var awake = true
 var sessionActive = true
 
+/// Someone is using the speaker on Bluetooth, Wi-Fi, TV or optical: locking this Mac shouldn't cut them off.
+func speakerOnOtherSource() -> Bool {
+  MainActor.assumeIsolated {
+    guard let m = menuBar?.model, m.reachable else { return false }
+    return !["usb", "standby"].contains(m.source)
+  }
+}
+
 /// Single source of truth: speaker on iff awake, our session in front, unlocked and docked.
 func update(_ why: String, syncOff: Bool = false) {
   let docked = isDocked(); MainActor.assumeIsolated { menuBar?.dockedChanged(docked) }
@@ -351,21 +405,31 @@ func update(_ why: String, syncOff: Bool = false) {
   if want == active { reconcile(); return }
   active = want
   menuRefresh()
+  let gen = bumpPowerGen()
   if want {
     log("ON (\(why))")
     wantDefault = true
+    standbyPending = false
     if autoPower {
-      apiQueue.async { if setSource("usb", attempts: 5), kefVolume > 0 { setKefVolume(kefVolume) } }
+      apiQueue.async { if setSource("usb", attempts: 5, gen: gen), kefVolume > 0, gen == currentPowerGen() { setKefVolume(kefVolume) } }
     }
   } else {
     log("OFF (\(why))")
     wantDefault = false
+    forceDefault = false
     stopStream()
     // Only reached if we were on, i.e. we were docked at home moments ago, so the
     // speaker is very likely reachable. If not (e.g. undocked and left), one quick try, then give up.
     if !autoPower {}
-    else if syncOff { apiQueue.sync { _ = setSource("standby", attempts: 1) } }
-    else { apiQueue.async { setSource("standby", attempts: 2) } }
+    else if speakerOnOtherSource() { log("speaker is playing another source: left on") }
+    else if syncOff { _ = setSource("standby", attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
+    else {
+      standbyPending = true
+      apiQueue.async {
+        let ok = setSource("standby", attempts: 2, gen: gen)
+        DispatchQueue.main.async { if gen == currentPowerGen() && ok { standbyPending = false } }
+      }
+    }
   }
   reconcile()
 }
@@ -376,7 +440,15 @@ dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: 
 dnc.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in update("unlocked") }
 
 let wnc = NSWorkspace.shared.notificationCenter
-wnc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in awake = false; update("sleep", syncOff: true) }
+wnc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+  awake = false
+  // Locked just before (the usual order): that standby went out async and may not have landed yet.
+  if !active && autoPower && standbyPending {
+    _ = bumpPowerGen()
+    if setSource("standby", attempts: 1, timeout: 3) { standbyPending = false }
+  }
+  update("sleep", syncOff: true)
+}
 wnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in awake = true; update("wake") }
 wnc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { _ in sessionActive = false; update("user switched out") }
 wnc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in sessionActive = true; update("user switched in") }
@@ -391,9 +463,9 @@ var defaultAddr = addr(kAudioHardwarePropertyDefaultOutputDevice)
 AudioObjectAddPropertyListenerBlock(systemObject, &defaultAddr, DispatchQueue.main) { _, _ in defaultOutputChanged() }
 Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in update("poll") }
 
-log("started (host \(host), device \(deviceName), dock \(dockDisplay); docked=\(isDocked()) locked=\(screenIsLocked()))")
 _ = NSApplication.shared   // needed before NSScreen / screen-change notifications
 NSApplication.shared.setActivationPolicy(.accessory)
+log("started (host \(host), device \(deviceName), dock \(dockDisplay); docked=\(isDocked()) locked=\(screenIsLocked()))")
 if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < CommandLine.arguments.count {
   MainActor.assumeIsolated { renderPreviews(to: CommandLine.arguments[i + 1]) }   // dev only: no speaker control
 } else {
@@ -410,9 +482,12 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < Com
     other.activate()
     exit(0)
   }
-  MainActor.assumeIsolated { offerMoveToApplications(); menuBar = MenuBar() }
-  setUpLoginItem()
-  update("start")
+  let relaunching = MainActor.assumeIsolated { offerMoveToApplications() }
+  if !relaunching {
+    MainActor.assumeIsolated { menuBar = MenuBar() }
+    setUpLoginItem()
+    update("start")
+  }
 }
 
 NSApplication.shared.run()

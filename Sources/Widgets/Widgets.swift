@@ -30,9 +30,9 @@ struct StatusWidgetView: View {
   var on: Bool { status?.on ?? false }
   var line: String {
     guard let s = status else { return "Open KEFControl" }
-    if !s.reachable { return "Not reachable" }
-    if s.pending == "waking" { return "Waking up…" }
-    if s.pending == "sleeping" { return "Going to standby…" }
+    if !s.reachable { return s.detail.isEmpty ? "Not reachable" : s.detail }
+    if s.livePending == "waking" { return "Waking up…" }
+    if s.livePending == "sleeping" { return "Going to standby…" }
     if s.handedOff { return "Standby · headset" }
     return s.on ? s.detail : "Standby"
   }
@@ -122,7 +122,7 @@ struct PowerValueProvider: ControlValueProvider {
   /// While a power change is in flight, report where it's going, so the toggle doesn't flip back.
   func currentValue() async throws -> Bool {
     guard let s = KEFShared.read() else { return false }
-    switch s.pending { case "waking": return true; case "sleeping": return false; default: return s.on }
+    switch s.livePending { case "waking": return true; case "sleeping": return false; default: return s.on }
   }
 }
 

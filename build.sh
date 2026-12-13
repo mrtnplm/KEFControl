@@ -24,7 +24,7 @@ if [[ ! -f Resources/AppIcon.icns ]]; then
   iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 fi
 
-xcodegen generate --quiet
+xcodegen generate --quiet > /dev/null
 # App group shared by the app and the widget: team-prefixed when signing with a team.
 GROUP="${DEVELOPMENT_TEAM:+$DEVELOPMENT_TEAM.}com.mrtnplm.kefcontrol"
 SIGNING=(CODE_SIGNING_ALLOWED=NO)   # signed below, inside out, with the right entitlements
@@ -32,9 +32,10 @@ xcodebuild -project KEFControl.xcodeproj -scheme KEFControl -configuration Relea
   -derivedDataPath build/dd -destination 'generic/platform=macOS' -quiet \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" \
-  DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" KEF_APP_GROUP="$GROUP" "${SIGNING[@]}" build 2>&1 \
-  | grep -vE "DVTPlugIn|DVTCoreDevice|CoreDevice|iOSSimulator|CoreSimulator|^Details: |^Failure Reason: |^Recovery Suggestion: " || true
-[[ ${pipestatus[1]} -eq 0 ]] || { echo "xcodebuild failed"; exit 1; }
+  DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" KEF_APP_GROUP="$GROUP" "${SIGNING[@]}" build > build/xcodebuild.log 2>&1 \
+  || { grep -vE "DVTPlugIn|CoreDevice|Simulator|^Details: |^Failure Reason: |^Recovery Suggestion: " build/xcodebuild.log | tail -40
+       echo "xcodebuild failed (full log: build/xcodebuild.log)"; exit 1; }
+grep -E "\.swift:[0-9]+:[0-9]+: (warning|error): " build/xcodebuild.log | sort -u || true
 rm -rf "$APP" && cp -R build/dd/Build/Products/Release/KEFControl.app "$APP"
 
 # Entitlements with the same group id.

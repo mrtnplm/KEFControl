@@ -16,10 +16,15 @@ var menuBar: MenuBar?
 
 // MARK: async speaker API (UI side; the helper's power calls stay synchronous in main.swift)
 enum KEF {
+  /// nil for an empty or malformed host (typed by hand in defaults), instead of crashing.
+  static func url(_ endpoint: String, at h: String = host, query: [URLQueryItem]? = nil) -> URL? {
+    guard !h.isEmpty else { return nil }
+    var c = URLComponents(); c.scheme = "http"; c.host = h; c.path = "/api/" + endpoint; c.queryItems = query
+    return c.url
+  }
   static func get(_ path: String, at h: String = host) async -> Any? {
-    var c = URLComponents(string: "http://\(h)/api/getData")!
-    c.queryItems = [.init(name: "path", value: path), .init(name: "roles", value: "value")]
-    var req = URLRequest(url: c.url!, timeoutInterval: 3)
+    guard let u = url("getData", at: h, query: [.init(name: "path", value: path), .init(name: "roles", value: "value")]) else { return nil }
+    var req = URLRequest(url: u, timeoutInterval: 3)
     req.cachePolicy = .reloadIgnoringLocalCacheData
     guard let (data, resp) = try? await URLSession.shared.data(for: req),
           (resp as? HTTPURLResponse)?.statusCode == 200,
@@ -31,7 +36,8 @@ enum KEF {
   @discardableResult
   static func set(_ path: String, _ type: String, _ value: Any) async -> Bool {
     let body: [String: Any] = ["path": path, "roles": "value", "value": ["type": type, type: value]]
-    var req = URLRequest(url: URL(string: "http://\(host)/api/setData")!, timeoutInterval: 3)
+    guard let u = url("setData") else { return false }
+    var req = URLRequest(url: u, timeoutInterval: 3)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.httpBody = try? JSONSerialization.data(withJSONObject: body)
@@ -46,7 +52,8 @@ extension KEF {
   /// Signed write for protected paths (authMode "setData"): per-request 6-byte salt,
   /// key = SHA256(salt + web password), value AES-256-CBC encrypted, request HMAC-signed.
   /// Scheme as implemented by the Home Assistant KEF integration (EvotecIT/homeassistant-kef).
-  static func signedSet(_ path: String, value: Any, password: String = prefs.string(forKey: "webPassword") ?? "") async -> Bool {
+  static func signedSet(_ path: String, value: Any, at h: String = host,
+                        password: String = prefs.string(forKey: "webPassword") ?? "") async -> Bool {
     func random(_ n: Int) -> Data { var d = Data(count: n); _ = d.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) }; return d }
     let salt = random(6), saltB64 = salt.base64EncodedString()
     let key = Data(SHA256.hash(data: salt + Data(password.utf8)))
@@ -64,10 +71,11 @@ extension KEF {
     guard let pathJSON = try? JSONSerialization.data(withJSONObject: path, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
           let pathStr = String(data: pathJSON, encoding: .utf8) else { return false }
     let body = "{\"path\":\(pathStr),\"role\":\"value\",\"value\":\"\(enc)\"}"
-    let url = "http://\(host)/api/setData"
+    guard let u = KEF.url("setData", at: h) else { return false }
+    let url = u.absoluteString
     let ts = String(Int(Date().timeIntervalSince1970 * 1000))
     let sig = Data(HMAC<SHA256>.authenticationCode(for: Data("user.\(saltB64).\(ts).\(url).\(body)".utf8), using: SymmetricKey(data: key)))
-    var req = URLRequest(url: URL(string: url)!, timeoutInterval: 4)
+    var req = URLRequest(url: u, timeoutInterval: 4)
     req.httpMethod = "POST"; req.httpBody = Data(body.utf8)
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     req.setValue("HMAC_SHA256_AES256 \(Data("user".utf8).base64EncodedString()).\(saltB64).\(ts).\(sig.base64EncodedString())", forHTTPHeaderField: "Authorization")
@@ -98,8 +106,9 @@ final class SpeakerModel: ObservableObject {
   @Published var maxVolume: Double = 100
   @Published var format: String?
   @Published var tune: Tune?
-  private var tuneHoldUntil = Date.distantPast    // don't let a refresh overwrite what you're dragging
-  private var tuneTask: Task<Void, Never>?
+  private var tuneTask: Task<Void, Never>?        // a pending tuning write; refreshes leave `tune` alone meanwhile
+  private var tuneGeneration = 0                   // bumped by every edit, so an in-flight read can't undo it
+  private var refreshSeq = 0                       // newest refresh wins; late replies are dropped
   @Published var streaming = false
   @Published var handedOff = false
   @Published var handoffTarget = ""
@@ -110,6 +119,7 @@ final class SpeakerModel: ObservableObject {
 
   enum Pending: Equatable { case waking, sleeping }
   var busy: Bool { pending != nil }
+  var pendingSince: Date?
 
   /// The speaker's tuning (kef:eqProfile/v2), in its own units.
   struct Tune: Equatable {
@@ -123,7 +133,8 @@ final class SpeakerModel: ObservableObject {
 
   /// A different speaker was chosen: forget everything about the old one.
   func reset() {
-    staticLoaded = false; loaded = false; reachable = false; tune = nil; name = "KEF speaker"
+    tuneTask?.cancel(); tuneTask = nil; levelTask?.cancel()
+    staticLoaded = false; loaded = false; reachable = false; tune = nil; name = "KEF speaker"; maxVolume = 100
     Task { await refresh() }
   }
 
@@ -132,13 +143,17 @@ final class SpeakerModel: ObservableObject {
     format = currentFormatText()
     handedOff = handoffEnabled && main_handedOff()
     handoffTarget = main_handoffTarget()
-    guard !host.isEmpty, let s = await KEF.get("settings:/kef/play/physicalSource") as? String else {
+    refreshSeq &+= 1
+    let seq = refreshSeq
+    let s = host.isEmpty ? nil : await KEF.get("settings:/kef/play/physicalSource") as? String
+    guard seq == refreshSeq else { return }   // a newer refresh started meanwhile: its answer counts
+    guard let s else {
       reachable = false; loaded = true; menuBar?.refreshIcon(); return
     }
     reachable = true
     source = s
     if !staticLoaded { await loadStatic() }
-    if Date() > tuneHoldUntil { await loadTune() }   // picks up changes made in KEF Connect too
+    if tuneTask == nil { await loadTune() }   // picks up changes made in KEF Connect too
     loaded = true
     menuBar?.refreshIcon()
   }
@@ -151,7 +166,9 @@ final class SpeakerModel: ObservableObject {
   }
 
   private func loadTune() async {
-    guard let eq = await KEF.get("kef:eqProfile/v2") as? [String: Any] else { return }
+    let gen = tuneGeneration
+    guard let eq = await KEF.get("kef:eqProfile/v2") as? [String: Any],
+          gen == tuneGeneration, tuneTask == nil else { return }   // you edited meanwhile: keep your edit
     let t = Tune(deskMode: (eq["deskMode"] as? Bool) ?? false, desk: (eq["deskModeSetting"] as? Double) ?? 0,
                  wallMode: (eq["wallMode"] as? Bool) ?? false, wall: (eq["wallModeSetting"] as? Double) ?? 0,
                  bass: (eq["bassExtension"] as? String) ?? "standard", treble: (eq["trebleAmount"] as? Double) ?? 0)
@@ -161,22 +178,27 @@ final class SpeakerModel: ObservableObject {
   /// Optimistic tuning change: the UI moves now; the speaker gets one signed write after you pause.
   func setTune(_ t: Tune) {
     tune = t
-    tuneHoldUntil = Date().addingTimeInterval(3)
+    tuneGeneration &+= 1
+    let speaker = host
     tuneTask?.cancel()
     tuneTask = Task {
       try? await Task.sleep(nanoseconds: 300_000_000)
-      guard !Task.isCancelled, let current = await KEF.get("kef:eqProfile/v2", at: host) as? [String: Any] else { return }
+      guard !Task.isCancelled else { return }
+      guard let current = await KEF.get("kef:eqProfile/v2", at: speaker) as? [String: Any], !Task.isCancelled else {
+        if !Task.isCancelled { tuneTask = nil; NSSound.beep(); await loadTune() }
+        return
+      }
       var p = current
       p["deskMode"] = t.deskMode; p["deskModeSetting"] = t.desk
       p["wallMode"] = t.wallMode; p["wallModeSetting"] = t.wall
       p["bassExtension"] = t.bass; p["trebleAmount"] = t.treble
-      let ok = await KEF.signedSet("kef:eqProfile/v2", value: ["type": "kefEqProfileV2", "kefEqProfileV2": p])
+      let ok = await KEF.signedSet("kef:eqProfile/v2", value: ["type": "kefEqProfileV2", "kefEqProfileV2": p], at: speaker)
       guard !Task.isCancelled else { return }
       if ok {
         log("tuning: desk \(t.deskMode ? "\(t.desk) dB" : "off"), wall \(t.wallMode ? "\(t.wall) dB" : "off"), bass \(t.bass), treble \(t.treble) dB")
         Haptics.done()
       } else { NSSound.beep() }
-      tuneHoldUntil = .distantPast
+      tuneTask = nil
       await loadTune()   // confirm (or revert) from what the speaker actually has
     }
   }
@@ -184,7 +206,9 @@ final class SpeakerModel: ObservableObject {
   /// Power on/off, then poll until the speaker itself confirms (max ~10 s).
   func setPower(_ on: Bool) {
     guard pending == nil else { return }
+    guard reachable || on else { NSSound.beep(); return }   // can't send standby to a speaker we can't reach
     withAnimation(.snappy) { pending = on ? .waking : .sleeping }
+    pendingSince = Date()
     if on { useSpeaker() } else { Task { await KEF.set("settings:/kef/play/physicalSource", "kefPhysicalSource", "standby") } }
     Task {
       for _ in 0..<14 {
@@ -238,6 +262,7 @@ final class Discovery: NSObject, ObservableObject, NetServiceBrowserDelegate, Ne
   @Published var displays: [DisplayInfo] = []
   private var browser: NetServiceBrowser?
   private var pending: [NetService] = []
+  private var scanTask: Task<Void, Never>?
 
   func scan() {
     outputs = Discovery.listOutputs()
@@ -248,7 +273,12 @@ final class Discovery: NSObject, ObservableObject, NetServiceBrowserDelegate, Ne
     browser?.stop(); pending = []; speakers = []; searching = true
     let b = NetServiceBrowser(); b.delegate = self; browser = b
     b.searchForServices(ofType: "_kef-info._tcp.", inDomain: "local.")
-    Task { try? await Task.sleep(nanoseconds: 4_000_000_000); searching = false; browser?.stop() }
+    scanTask?.cancel()   // an earlier scan's timer must not stop this one
+    scanTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 6_000_000_000)
+      guard !Task.isCancelled, let self else { return }
+      self.searching = false; self.browser?.stop()
+    }
   }
 
   static func listOutputs() -> [OutputDevice] {
@@ -456,11 +486,10 @@ let launchAgentInstalled = prefs.string(forKey: "previewName") == nil && FileMan
 
 /// Downloaded copies run from Downloads (or a randomized read-only path). Offer to move into
 /// /Applications, relaunch from there and quit this copy.
-@MainActor func offerMoveToApplications() {
+/// Returns true when a moved copy is being launched: this process then does nothing more and quits.
+@MainActor func offerMoveToApplications() -> Bool {
   let path = Bundle.main.bundlePath
-  guard path.hasSuffix(".app"), !path.hasPrefix("/Applications/"),
-        !path.hasPrefix(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path + "/"),
-        !prefs.bool(forKey: "skipMoveOffer") else { return }
+  guard path.hasSuffix(".app"), !isInApplications, !prefs.bool(forKey: "skipMoveOffer") else { return false }
   let a = NSAlert()
   a.messageText = "Move KEFControl to Applications?"
   a.informativeText = "It lives in the menu bar (no Dock icon) and opens at login, so it should sit in your Applications folder."
@@ -469,24 +498,44 @@ let launchAgentInstalled = prefs.string(forKey: "previewName") == nil && FileMan
   NSApp.activate()
   let r = a.runModal()
   if a.suppressionButton?.state == .on { prefs.set(true, forKey: "skipMoveOffer") }
-  guard r == .alertFirstButtonReturn else { return }
-  let dest = "/Applications/KEFControl.app", fm = FileManager.default
+  guard r == .alertFirstButtonReturn else { return false }
+  let dest = URL(fileURLWithPath: "/Applications/KEFControl.app"), fm = FileManager.default
   do {
-    if fm.fileExists(atPath: dest) { try fm.trashItem(at: URL(fileURLWithPath: dest), resultingItemURL: nil) }
-    try fm.copyItem(atPath: path, toPath: dest)
+    // Copy next to the target first, then swap it in: a failed copy never costs an existing install.
+    let temp = URL(fileURLWithPath: "/Applications/.KEFControl-\(UUID().uuidString).app")
+    try fm.copyItem(at: URL(fileURLWithPath: path), to: temp)
+    if fm.fileExists(atPath: dest.path) { _ = try fm.replaceItemAt(dest, withItemAt: temp) }
+    else { try fm.moveItem(at: temp, to: dest) }
     try? fm.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)   // fails if translocated; fine
-    log("moved to \(dest)")
-    let cfg = NSWorkspace.OpenConfiguration(); cfg.createsNewApplicationInstance = true
-    NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: dest), configuration: cfg) { _, _ in exit(0) }
+    log("moved to \(dest.path)")
   } catch {
     let e = NSAlert(); e.messageText = "Couldn't move KEFControl"; e.informativeText = "Drag it into Applications yourself.\n\n\(error.localizedDescription)"; e.runModal()
+    return false
   }
+  let cfg = NSWorkspace.OpenConfiguration(); cfg.createsNewApplicationInstance = true
+  NSWorkspace.shared.openApplication(at: dest, configuration: cfg) { _, error in
+    DispatchQueue.main.async {
+      if let error {
+        let e = NSAlert(); e.messageText = "KEFControl was moved but couldn't open"
+        e.informativeText = "Open it from your Applications folder.\n\n\(error.localizedDescription)"; e.runModal()
+      }
+      exit(0)
+    }
+  }
+  return true
+}
+
+/// Running from /Applications or ~/Applications (not Downloads, a disk image or a translocated copy).
+var isInApplications: Bool {
+  let path = Bundle.main.bundlePath
+  return path.hasPrefix("/Applications/")
+    || path.hasPrefix(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path + "/")
 }
 
 /// First launch of a downloaded copy: register as a login item once, so it is there after a restart.
 func setUpLoginItem() {
-  guard !launchAgentInstalled, !prefs.bool(forKey: "loginItemOffered"),
-        Bundle.main.bundlePath.hasSuffix(".app") else { return }
+  // Only from Applications: a login item for a copy in Downloads or the Trash would break on the next move.
+  guard !launchAgentInstalled, !prefs.bool(forKey: "loginItemOffered"), isInApplications else { return }
   prefs.set(true, forKey: "loginItemOffered")
   do { try SMAppService.mainApp.register(); log("registered as login item") }
   catch { log("login item: \(error.localizedDescription)") }
@@ -943,8 +992,9 @@ struct TuneSlider: View {
   var body: some View {
     VStack(spacing: 3) {
       GeometryReader { geo in
-        let w = geo.size.width, thumb: CGFloat = dragging ? 18 : (hover ? 16 : 14)
-        let xv = frac(value) * w, xo = frac(origin) * w
+        let thumb: CGFloat = dragging ? 18 : (hover ? 16 : 14)
+        let w = geo.size.width, track = Swift.max(w - thumb, 1)     // thumb centre runs from thumb/2 to w - thumb/2
+        let xv = frac(value) * track + thumb / 2, xo = frac(origin) * track + thumb / 2
         ZStack(alignment: .leading) {
           Capsule().fill(Color.primary.opacity(0.08)).frame(height: dragging ? 8 : 6)
           Capsule().fill(Color.accentColor.gradient)
@@ -955,7 +1005,7 @@ struct TuneSlider: View {
             .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
             .shadow(color: .black.opacity(dragging ? 0.3 : 0.18), radius: dragging ? 4 : 2, y: 1)
             .frame(width: thumb, height: thumb)
-            .offset(x: frac(value) * (w - thumb))
+            .offset(x: frac(value) * track)
         }
         .frame(height: 20)
         .contentShape(Rectangle())
@@ -963,15 +1013,15 @@ struct TuneSlider: View {
           .onChanged { g in
             guard enabled else { return }
             if !dragging { withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) { dragging = true } }
-            let raw = range.lowerBound + Double(min(max(g.location.x / w, 0), 1)) * (range.upperBound - range.lowerBound)
-            let v = (raw / step).rounded() * step
+            let raw = range.lowerBound + Double(min(max((g.location.x - thumb / 2) / track, 0), 1)) * (range.upperBound - range.lowerBound)
+            let v = (raw / step).rounded() * step + 0   // + 0 turns -0.0 into 0
             if v != value {
               if v == origin || v == range.lowerBound || v == range.upperBound || (value < origin) != (v < origin) { Haptics.tick() }
               onChange(v)
             }
           }
           .onEnded { _ in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { dragging = false } })
-        .simultaneousGesture(TapGesture(count: 2).onEnded { if enabled && value != origin { Haptics.done(); onChange(origin) } })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { if enabled { Haptics.done(); onChange(origin) } })
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
       }
       .frame(height: 20)
@@ -1000,7 +1050,7 @@ struct LevelSlider: View {
 
   var body: some View {
     GeometryReader { geo in
-      let w = geo.size.width, f = CGFloat(value) / CGFloat(Swift.max(max, 1))
+      let w = geo.size.width, f = Swift.min(Swift.max(CGFloat(value) / CGFloat(Swift.max(max, 1)), 0), 1)
       let thumb: CGFloat = dragging ? 18 : (hover ? 16 : 14)
       ZStack(alignment: .leading) {
         Capsule().fill(Color.primary.opacity(0.08)).frame(height: dragging ? 8 : 6)
@@ -1424,8 +1474,10 @@ struct SettingsView: View {
   }
 
   func resetBehaviour() {
-    for k in ["autoPower", "keepAlive", "setOutput", "lockFormat", "startVolume", "handoff", "handoffDevices"] { prefs.removeObject(forKey: k) }
+    for k in ["autoPower", "keepAlive", "setOutput", "lockFormat", "startVolume", "handoff", "handoffDevices", "hotkey"] { prefs.removeObject(forKey: k) }
     handoffList = []; chooseHeadsets = false
+    Hotkey.apply()
+    Task { await model.refresh() }
     withAnimation(.snappy) { confirmReset = false }
     update("reset behaviour")
     if let d = findDevice() { enforceFormat(d) }
@@ -1458,9 +1510,18 @@ final class MenuBar: NSObject, NSPopoverDelegate {
   func autoPickSpeaker() {
     finder.scan()
     Task { @MainActor in
-      try? await Task.sleep(nanoseconds: 5_000_000_000)
-      guard host.isEmpty, finder.speakers.count == 1, let s = finder.speakers.first else {
-        log("first run: \(finder.speakers.count) speakers found, waiting for a choice in Settings"); return
+      // Resolving and naming a speaker can take a few seconds: look again until it has settled.
+      var found: [FoundSpeaker] = []
+      for wait in [5, 4, 6] {
+        try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
+        guard host.isEmpty else { return }   // chosen by hand meanwhile
+        found = finder.speakers
+        if found.count == 1 && !finder.searching { break }
+        if found.isEmpty || finder.searching { continue }
+        break
+      }
+      guard found.count == 1, let s = found.first else {
+        log("first run: \(found.count) speakers found, waiting for a choice in Settings"); return
       }
       prefs.set(s.host, forKey: "speakerHost"); prefs.set(s.label, forKey: "speakerLabel")
       let kefs = finder.outputs.filter { $0.maker.uppercased().contains("KEF") }
@@ -1505,6 +1566,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
   func dockedChanged(_ docked: Bool) {
     guard item.isVisible != docked else { return }
     item.isVisible = docked
+    publishStatus()   // widgets: "Away from your desk" / back
     if !docked { popover.performClose(nil) }
     else { Task { await model.refresh() } }
   }
@@ -1515,6 +1577,16 @@ final class MenuBar: NSObject, NSPopoverDelegate {
 
   func perform(_ c: KEFCommand) {
     log("command: \(c.rawValue)\(model.busy ? " (busy, ignored)" : "")")
+    Task {
+      // The model may be stale (refreshed only every 20 s, and not at all away from the desk).
+      if [.on, .off, .toggle].contains(c) { await model.refresh() }
+      run(c)
+    }
+  }
+
+  private func run(_ c: KEFCommand) {
+    // Same guardrail as unlock: away from the desk display, nothing switches the speaker at home.
+    guard isDocked() else { log("command \(c.rawValue) ignored: away from the desk"); NSSound.beep(); publishStatus(force: true); return }
     switch c {
     case .on: if !model.isOn { model.setPower(true) }
     case .off: if model.isOn { model.setPower(false) }
@@ -1530,9 +1602,13 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     let m = model
     let detail = [KEFShared.label(m.source), m.format.map { $0.components(separatedBy: " · ").first ?? $0 }]
       .compactMap { $0 }.joined(separator: " · ")
-    let s = KEFShared.Status(name: m.name, reachable: m.reachable, on: m.isOn,
+    let away = !isDocked(), noSpeaker = host.isEmpty
+    let s = KEFShared.Status(name: m.name, reachable: m.reachable && !away && !noSpeaker, on: m.isOn && !away,
                              pending: m.pending.map { $0 == .waking ? "waking" : "sleeping" },
-                             source: m.source, handedOff: m.handedOff, detail: m.source == "usb" ? detail : KEFShared.label(m.source))
+                             source: m.source, handedOff: m.handedOff,
+                             detail: noSpeaker ? "Choose a speaker in KEFControl" : away ? "Away from your desk"
+                               : m.source == "usb" ? detail : KEFShared.label(m.source),
+                             pendingSince: m.pendingSince)
     guard KEFShared.write(s) || force else { return }
     WidgetCenter.shared.reloadAllTimelines()
     if #available(macOS 26.0, *) { ControlCenter.shared.reloadAllControls() }
