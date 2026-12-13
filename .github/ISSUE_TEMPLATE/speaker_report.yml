@@ -1,0 +1,31 @@
+name: Speaker compatibility report
+description: Tell us whether KEFControl works with your KEF speaker
+title: "[Speaker] "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: KEFControl is only tested on the LSX II. Reports for other models, good or bad, help everyone.
+  - type: input
+    id: speaker
+    attributes:
+      label: Speaker model and firmware
+      placeholder: LS50 Wireless II, firmware 4.1
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: Found automatically on the network
+        - label: Turns on at unlock, standby at lock
+        - label: Switching sources
+        - label: Speaker tuning (desk, wall, bass, treble)
+        - label: No crackle when sound starts (keep-alive)
+        - label: Headset handoff
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else?
+      description: What didn't work, and anything odd in the log.
