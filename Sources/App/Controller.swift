@@ -1186,6 +1186,8 @@ struct SettingsView: View {
   @AppStorage("audioDevice", store: prefs) var audioDevice = ""
   @AppStorage("dockDisplay", store: prefs) var dockKey = ""
   @AppStorage("dockDisplayName", store: prefs) var dockName = ""
+  @AppStorage("kvmMode", store: prefs) var kvmPref = false
+  @AppStorage("kvmHub", store: prefs) var kvmHubPref = ""
   @AppStorage("handoff", store: prefs) var handoffPref = true
   @AppStorage("autoPower", store: prefs) var autoPowerPref = true
   @AppStorage("keepAlive", store: prefs) var keepAlivePref = true
@@ -1269,6 +1271,13 @@ struct SettingsView: View {
     return isDocked() ? ("Connected", .green) : ("Not connected · idle", .gray)
   }
 
+  var kvmSubtitle: (String, Color?) {
+    if !kvmPref { return ("Monitor switches between computers", nil) }
+    if kefOnUSBWithoutHub() { return ("Speaker isn't on the monitor's USB", .orange) }
+    if kvmHubPref.isEmpty { return ("Turn the speaker on here to learn its hub", .orange) }
+    return deskHubPresent() ? ("Monitor is on this Mac", .green) : ("Monitor is on another computer", .gray)
+  }
+
   var speakerGroup: some View {
     SettingsGroup(title: "Speaker") {
       SRow(symbol: "hifispeaker.fill", color: .blue, title: "Speaker", subtitle: speakerSubtitle.0, dot: speakerSubtitle.1) {
@@ -1295,6 +1304,14 @@ struct SettingsView: View {
           dockName = discovery.displays.first { $0.key == k }?.name ?? (k.isEmpty ? "" : dockName)
           identityChanged("desk display")
           saved(k.isEmpty ? "Works anywhere" : "Desk set to \(dockName)")
+        }
+      }
+      SRow(symbol: "rectangle.2.swap", color: .teal, title: "Shared monitor (KVM)", subtitle: kvmSubtitle.0, dot: kvmSubtitle.1) {
+        MiniSwitch(isOn: $kvmPref).onChange(of: kvmPref) {
+          if kvmPref { learnDeskHub() }
+          log("settings: KVM mode \(kvmPref ? "on" : "off") (hub \(kvmHub.isEmpty ? "not learned" : kvmHub))")
+          update("KVM setting")
+          saved(kvmPref ? "Speaker follows the monitor" : "KVM mode off")
         }
       }
     }
@@ -1596,7 +1613,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
 
   private func run(_ c: KEFCommand) {
     // Same guardrail as unlock: away from the desk display, nothing switches the speaker at home.
-    guard isDocked() else { log("command \(c.rawValue) ignored: away from the desk"); NSSound.beep(); publishStatus(force: true); return }
+    guard isDocked() else { log("command \(c.rawValue) ignored: \(deskSwitchedAway() ? "desk is on another computer" : "away from the desk")"); NSSound.beep(); publishStatus(force: true); return }
     switch c {
     case .on: if !model.isOn { model.setPower(true) }
     case .off: if model.isOn { model.setPower(false) }

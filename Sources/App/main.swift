@@ -38,6 +38,8 @@ prefs.register(defaults: [
   "speakerHost": "", "speakerLabel": "", "audioDevice": "LSX II",
   // "At the desk" = this display (EDID vendor:model:serial) is connected; "" = act anywhere.
   "dockDisplay": "", "dockDisplayName": "",
+  // KVM mode: the monitor switches its USB hub (with the KEF on it) between computers (KVM.swift).
+  "kvmMode": false, "kvmHub": "",
   // Outputs that count as "using a headset" (device UIDs); empty = any USB/Bluetooth/AirPlay output.
   "handoffDevices": [String](),
 ])
@@ -359,6 +361,7 @@ func reconcile() {
     // the output again, as at power-on.
     if active, found != nil, lastSeenDevice == 0 { wantDefault = true }
     lastSeenDevice = found ?? 0
+    if found != nil { learnDeskHub() }   // the KEF's hub, for KVM mode (kept current if re-cabled)
   }
   guard active, let dev = found else { return }
   if wantDefault { if setOutput || forceDefault { makeDefault(dev) }; wantDefault = false; forceDefault = false }
@@ -420,6 +423,8 @@ func textSerials(vendor: UInt32, model: UInt32) -> [String] {
   return out.sorted()
 }
 func isDocked() -> Bool {
+  // KVM mode: the monitor may still report its display on another input, so its USB hub decides too.
+  if kvmActive && !deskHubHere() { return false }
   if dockDisplay.isEmpty { return true }   // "any location"
   return connectedDisplayKeys().contains(dockDisplay)
 }
@@ -468,7 +473,8 @@ func update(_ why: String, syncOff: Bool = false) {
     wantDefault = true
     standbyPending = false
     if autoPower {
-      apiQueue.async { if setSource("usb", attempts: 5, gen: gen), kefVolume > 0, gen == currentPowerGen() { setKefVolume(kefVolume) } }
+      let vol = powerOnVolume()
+      apiQueue.async { if setSource("usb", attempts: 5, gen: gen), vol > 0, gen == currentPowerGen() { setKefVolume(vol) } }
     }
   } else {
     log("OFF (\(why))")
@@ -478,9 +484,15 @@ func update(_ why: String, syncOff: Bool = false) {
     // Only reached if we were on, i.e. we were docked at home moments ago, so the
     // speaker is very likely reachable. If not (e.g. undocked and left), one quick try, then give up.
     if !autoPower {}
+    else if deskSwitchedAway() {
+      // The monitor switched the desk (and the KEF's USB) to another computer, which plays on it now.
+      log("desk switched to another computer: speaker left on")
+      markHandedOver()
+    }
     else if syncOff { standbyUnlessBusy(attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
     else {
       standbyPending = true
+      if why == "undocked" { watchForOtherComputer() }
       apiQueue.async {
         let ok = standbyUnlessBusy(attempts: 2, timeout: 5, gen: gen)
         DispatchQueue.main.async { if gen == currentPowerGen() && ok { standbyPending = false } }
@@ -517,11 +529,12 @@ var devicesAddr = addr(kAudioHardwarePropertyDevices)
 AudioObjectAddPropertyListenerBlock(systemObject, &devicesAddr, DispatchQueue.main) { _, _ in reconcile() }
 var defaultAddr = addr(kAudioHardwarePropertyDefaultOutputDevice)
 AudioObjectAddPropertyListenerBlock(systemObject, &defaultAddr, DispatchQueue.main) { _, _ in defaultOutputChanged() }
-Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in update("poll") }
+// Common modes: keeps polling while an alert (e.g. the KVM suggestion) is open.
+RunLoop.main.add(Timer(timeInterval: 10, repeats: true) { _ in update("poll") }, forMode: .common)
 
 _ = NSApplication.shared   // needed before NSScreen / screen-change notifications
 NSApplication.shared.setActivationPolicy(.accessory)
-log("started (host \(host), device \(deviceName), dock \(dockDisplay); docked=\(isDocked()) locked=\(screenIsLocked()))")
+log("started (host \(host), device \(deviceName), dock \(dockDisplay)\(kvmMode ? ", KVM hub \(kvmHub.isEmpty ? "not learned" : kvmHub)" : ""); docked=\(isDocked()) locked=\(screenIsLocked()))")
 if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < CommandLine.arguments.count {
   MainActor.assumeIsolated { renderPreviews(to: CommandLine.arguments[i + 1]) }   // dev only: no speaker control
 } else {
@@ -542,6 +555,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < Com
   if !relaunching {
     MainActor.assumeIsolated { menuBar = MenuBar() }
     setUpLoginItem()
+    watchUSB()
     update("start")
   }
 }
