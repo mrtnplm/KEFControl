@@ -119,7 +119,11 @@ struct KEFStatusWidget: Widget {
 
 struct PowerValueProvider: ControlValueProvider {
   var previewValue: Bool { true }
-  func currentValue() async throws -> Bool { KEFShared.read()?.on ?? false }
+  /// While a power change is in flight, report where it's going, so the toggle doesn't flip back.
+  func currentValue() async throws -> Bool {
+    guard let s = KEFShared.read() else { return false }
+    switch s.pending { case "waking": return true; case "sleeping": return false; default: return s.on }
+  }
 }
 
 struct KEFPowerControl: ControlWidget {
@@ -128,6 +132,7 @@ struct KEFPowerControl: ControlWidget {
       ControlWidgetToggle("KEF Speaker", isOn: on, action: SetSpeakerPowerIntent()) { isOn in
         Label(isOn ? "On" : "Standby", systemImage: isOn ? "hifispeaker.fill" : "hifispeaker")
       }
+      .tint(.blue)   // without a tint the "on" state draws a white symbol on a white circle
     }
     .displayName("KEF Speaker")
     .description("Turn the speaker on or put it in standby.")

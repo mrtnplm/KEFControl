@@ -1514,26 +1514,26 @@ final class MenuBar: NSObject, NSPopoverDelegate {
   }
 
   func perform(_ c: KEFCommand) {
-    log("command: \(c.rawValue)")
+    log("command: \(c.rawValue)\(model.busy ? " (busy, ignored)" : "")")
     switch c {
-    case .on: model.setPower(true)
-    case .off: model.setPower(false)
+    case .on: if !model.isOn { model.setPower(true) }
+    case .off: if model.isOn { model.setPower(false) }
     case .toggle: model.setPower(!model.isOn)
     case .usb where !model.isOn: model.setPower(true)   // waking on USB = the full power-on (output, volume)
     default: model.setSource(c.rawValue)
     }
-    publishStatus()
+    publishStatus(force: true)   // even when nothing changed: a tapped control must snap back to the truth
   }
 
   /// Snapshot for the widget and the Control Center control; reloads them only when something changed.
-  func publishStatus() {
+  func publishStatus(force: Bool = false) {
     let m = model
     let detail = [KEFShared.label(m.source), m.format.map { $0.components(separatedBy: " · ").first ?? $0 }]
       .compactMap { $0 }.joined(separator: " · ")
     let s = KEFShared.Status(name: m.name, reachable: m.reachable, on: m.isOn,
                              pending: m.pending.map { $0 == .waking ? "waking" : "sleeping" },
                              source: m.source, handedOff: m.handedOff, detail: m.source == "usb" ? detail : KEFShared.label(m.source))
-    guard KEFShared.write(s) else { return }
+    guard KEFShared.write(s) || force else { return }
     WidgetCenter.shared.reloadAllTimelines()
     if #available(macOS 26.0, *) { ControlCenter.shared.reloadAllControls() }
   }
