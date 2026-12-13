@@ -1,0 +1,6 @@
+build/
+dist/
+local.env
+*.log
+log.txt
+.DS_Store

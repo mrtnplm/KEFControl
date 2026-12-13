@@ -1,0 +1,84 @@
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="KEFControl icon">
+</p>
+
+<h1 align="center">KEFControl</h1>
+
+<p align="center">
+  A small menu bar app for KEF wireless speakers connected to a Mac over USB.<br>
+  It turns the speaker on and off with your Mac, stops the crackle when sound starts after silence, and gives you the speaker's controls in the menu bar.
+</p>
+
+<p align="center">
+  <a href="https://github.com/mrtnplm/KEFControl/releases/latest"><b>Download the latest release</b></a> · macOS 15 or later · Apple silicon and Intel
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/main-light.png" width="340" alt="KEFControl menu, light mode">
+  &nbsp;
+  <img src="docs/screenshots/main-dark.png" width="340" alt="KEFControl menu, dark mode">
+</p>
+
+## What it does
+
+- **Follows your Mac.** When you unlock or wake the Mac, the speaker turns on, switches to USB and becomes the sound output. When you lock it or it sleeps, the speaker goes to standby.
+- **No crackle after silence.** Many USB DACs lose their lock when nothing plays and pop when sound starts again. KEFControl sends silence to the speaker while it's on, so the connection stays locked. It can also hold the stream at 48 kHz / 24-bit so apps don't switch it.
+- **A sensible volume range.** It sets the speaker's own volume when it turns on (50 by default), so the Mac's volume keys have a usable range.
+- **Headset handoff.** Choose headphones as the output and the speaker goes to standby. Switch back and it comes back on.
+- **Only at your desk.** Optionally, it only acts when a chosen display is connected, matched by serial number. Unlocking somewhere else won't power on a speaker you can't hear.
+- **Speaker tuning.** Change desk mode, wall mode, bass extension and treble right in the menu. The settings are saved on the speaker.
+- **Source switching.** Switch between USB, Wi-Fi, Bluetooth, TV and optical.
+
+<p align="center">
+  <img src="docs/screenshots/tune-treble.png" width="300" alt="Treble slider">
+  &nbsp;
+  <img src="docs/screenshots/tune-desk-dark.png" width="300" alt="Desk mode, dark mode">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/settings-light.png" width="340" alt="Settings">
+  &nbsp;
+  <img src="docs/screenshots/standby-light.png" width="340" alt="Standby while a headset is in use">
+</p>
+
+## Install
+
+1. Download `KEFControl-<version>.dmg` from [Releases](https://github.com/mrtnplm/KEFControl/releases/latest) and open it.
+2. Drag **KEFControl** onto **Applications**, then open it from your Applications folder.
+3. Allow **Local Network** access when macOS asks. The app needs it to talk to the speaker.
+
+The app lives only in the menu bar, with no Dock icon. It adds itself to **Open at login** on first launch; you can turn that off in Settings. If exactly one KEF speaker is on your network, it is picked automatically. Otherwise, choose yours in **Settings → Speaker**.
+
+> **"Apple could not verify KEFControl"?** Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once.
+
+## Supported speakers
+
+Built and tested with the **KEF LSX II** on firmware 3.1. It should work with other speakers on KEF's W2 platform that have USB audio input and the same local API, such as the LSX II LT, LS50 Wireless II and LS60 Wireless, but those haven't been tested. Reports are welcome.
+
+## Build it yourself
+
+```sh
+git clone https://github.com/mrtnplm/KEFControl.git
+cd KEFControl
+./build.sh --install          # builds a universal app and installs it in /Applications
+```
+
+You need the Xcode command line tools (`xcode-select --install`). Without a signing identity, the app is signed ad hoc, which is fine on your own Mac. Set `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to change that. `scripts/release.sh` makes the release DMG.
+
+`KEFControl --render-preview <dir>` renders every screen to PNG without touching the speaker. That is how the screenshots above were made.
+
+## How it talks to the speaker
+
+KEF speakers have a local HTTP API (`/api/getData`, `/api/setData`). Power and source use `settings:/kef/play/physicalSource`, and volume uses `player:volume`. On current firmware, tuning changes (`kef:eqProfile/v2`) must be signed: an HMAC-SHA256 signature with an AES-256-encrypted value, keyed from the speaker's web password, which is empty by default. The signing scheme comes from the [Home Assistant KEF integration](https://github.com/EvotecIT/homeassistant-kef).
+
+On the audio side, it uses CoreAudio to choose the output device, hold the format and run a silent IOProc. It recognises displays by their EDID vendor, model and serial number.
+
+The settings are in the `com.martin.kefcontrol` defaults domain, and a log is at `~/Library/Application Support/KEFControl/log.txt`. You can open it from Settings.
+
+## Uninstall
+
+Turn off **Open at login** in Settings, quit the app, and move it to the Trash. To remove its settings too, run `defaults delete com.martin.kefcontrol`.
+
+---
+
+KEFControl is an independent project. It is not affiliated with or endorsed by KEF. KEF and LSX are trademarks of their respective owner.
