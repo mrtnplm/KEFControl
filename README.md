@@ -26,6 +26,7 @@
 - **A sensible volume range.** It sets the speaker's own volume when it turns on (50 by default), so the Mac's volume keys have a usable range.
 - **Headset handoff.** Choose headphones as the output and the speaker goes to standby. Switch back and it comes back on.
 - **Only at your desk.** Optionally, it only acts when a chosen display is connected, matched by serial number. Unlocking somewhere else won't power on a speaker you can't hear.
+- **Shared monitor (KVM).** If your monitor switches between computers and the speaker is on its USB, the speaker follows the monitor. See [Monitor with a KVM switch](#monitor-with-a-kvm-switch).
 - **Speaker tuning.** Change desk mode, wall mode, bass extension and treble right in the menu. The settings are saved on the speaker.
 - **Source switching.** Switch between USB, Wi-Fi, Bluetooth, TV and optical.
 - **Widgets and Control Center.** A desktop widget with status, a power button and the sources, and a power toggle for Control Center or the menu bar (macOS 26).
@@ -59,6 +60,23 @@
 The app lives only in the menu bar, with no Dock icon. It adds itself to **Open at login** on first launch; you can turn that off in Settings. If exactly one KEF speaker is on your network, it is picked automatically. Otherwise, choose yours in **Settings → Speaker**.
 
 > **"Apple could not verify KEFControl"?** Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once.
+
+## Monitor with a KVM switch
+
+Some monitors switch their USB hub between two computers along with the picture. If the speaker is plugged into that hub, it moves with it. Turn on **Settings → Shared monitor (KVM)** on **every Mac** connected to the monitor, and the speaker follows:
+
+- The Mac the monitor is switched to has the speaker: it turns the speaker on when unlocked, and puts it in standby when locked or asleep.
+- The Mac you switched away from lets go without turning the speaker off, because the other Mac is using it now. Its hotkey, widget and Control Center toggle do nothing until the monitor comes back.
+- Each Mac keeps its own volume. Switch back and you get the volume you left with, not the **Speaker level** setting.
+
+Many monitors still report their display to a computer after switching away, so KEFControl doesn't go by the display. It checks the USB hub the speaker is plugged into. It learns that hub the first time it sees the speaker over USB, so turn the speaker on once on each Mac with the monitor switched to it. Settings shows whether the monitor is on this Mac.
+
+If the monitor seems to be switching between computers while KVM mode is off, KEFControl asks once whether to turn it on.
+
+Good to know:
+- Turn KVM mode on for every Mac on the monitor. A Mac without it may still think it's at the desk and turn the speaker on or off.
+- If you unplug a laptop and leave, KEFControl can't tell that apart from a switch, so the speaker stays on. The speaker's own auto-standby turns it off later.
+- KVM mode doesn't work if the speaker is plugged straight into a Mac. Settings says so.
 
 ## Supported speakers
 
