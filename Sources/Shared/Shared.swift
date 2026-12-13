@@ -18,7 +18,14 @@ enum KEFShared {
     var pending: String?        // "waking" / "sleeping" while a power change is in flight
     var source: String          // usb, wifi, bluetooth, tv, optic, standby
     var handedOff: Bool
-    var detail: String          // ready-made status line, e.g. "USB · 48 kHz"
+    var detail: String          // ready-made status line, e.g. "USB · 48 kHz", or why it's unreachable
+    var pendingSince: Date?     // when `pending` started: an app that quit mid-change mustn't leave it stuck
+
+    /// `pending`, unless it is old enough that the app clearly never finished it.
+    var livePending: String? {
+      guard let pending, let since = pendingSince, Date().timeIntervalSince(since) < 20 else { return nil }
+      return pending
+    }
   }
 
   static func read() -> Status? {
