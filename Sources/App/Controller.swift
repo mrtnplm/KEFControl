@@ -34,9 +34,9 @@ enum KEF {
     return first
   }
   @discardableResult
-  static func set(_ path: String, _ type: String, _ value: Any) async -> Bool {
+  static func set(_ path: String, _ type: String, _ value: Any, at h: String = host) async -> Bool {
     let body: [String: Any] = ["path": path, "roles": "value", "value": ["type": type, type: value]]
-    guard let u = url("setData") else { return false }
+    guard let u = url("setData", at: h) else { return false }
     var req = URLRequest(url: u, timeoutInterval: 3)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1265,8 +1265,8 @@ struct SettingsView: View {
   }
   var deskSubtitle: (String, Color) {
     if dockKey.isEmpty { return ("Works anywhere", .blue) }
-    return discovery.displays.contains(where: { $0.key == dockKey })
-      ? ("Connected", .green) : ("Not connected · idle", .gray)
+    if dockKey.hasSuffix(":0") { return ("No serial · any of this model counts", .orange) }
+    return isDocked() ? ("Connected", .green) : ("Not connected · idle", .gray)
   }
 
   var speakerGroup: some View {
@@ -1332,6 +1332,16 @@ struct SettingsView: View {
 
   func chooseSpeaker(_ h: String) {
     guard h != speakerHost else { return }
+    // The speaker we were running goes to standby, unless someone is using it on another source.
+    let old = speakerHost
+    if !old.isEmpty, active, autoPower {
+      Task {
+        if (await KEF.get("settings:/kef/play/physicalSource", at: old) as? String) == "usb",
+           await KEF.set("settings:/kef/play/physicalSource", "kefPhysicalSource", "standby", at: old) {
+          log("previous speaker \(old) -> standby")
+        }
+      }
+    }
     speakerHost = h
     speakerLabel = discovery.speakers.first { $0.host == h }?.label ?? h
     // A KEF that is on usually shows as a USB device with "KEF" as maker: pick it if exactly one.

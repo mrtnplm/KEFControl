@@ -25,6 +25,7 @@
 // Build: ./build.sh (see README)
 import AppKit
 import CoreAudio
+import IOKit
 import Foundation
 
 // MARK: settings (changed live from the menu bar; defaults domain com.mrtnplm.kefcontrol)
@@ -376,26 +377,82 @@ func screenIsLocked() -> Bool {
   guard let d = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
   return (d["CGSSessionScreenIsLocked"] as? Bool) ?? false
 }
+/// The desk display's identity: "vendor:model:serial". Many monitors report serial 0; for those the
+/// EDID's text serial (the one on the sticker) is added, "vendor:model:0:2L56H34", so another monitor
+/// of the same model still doesn't count. A key ending in ":0" has no serial at all (Settings warns).
 func displayKey(_ id: CGDirectDisplayID) -> String {
-  "\(CGDisplayVendorNumber(id)):\(CGDisplayModelNumber(id)):\(CGDisplaySerialNumber(id))"
+  let v = CGDisplayVendorNumber(id), m = CGDisplayModelNumber(id), s = CGDisplaySerialNumber(id)
+  if s != 0 { return "\(v):\(m):\(s)" }
+  // Several identical serial-less monitors can't be told apart here; then the first one's serial is used.
+  if let text = textSerials(vendor: v, model: m).first { return "\(v):\(m):0:\(text)" }
+  return "\(v):\(m):0"
+}
+/// Keys of every connected display (for identical serial-less monitors, all their text serials).
+func connectedDisplayKeys() -> Set<String> {
+  var keys = Set<String>()
+  for s in NSScreen.screens {
+    guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
+    let id = CGDirectDisplayID(n.uint32Value)
+    keys.insert(displayKey(id))
+    if CGDisplaySerialNumber(id) == 0 {
+      for t in textSerials(vendor: CGDisplayVendorNumber(id), model: CGDisplayModelNumber(id)) {
+        keys.insert("\(CGDisplayVendorNumber(id)):\(CGDisplayModelNumber(id)):0:\(t)")
+      }
+    }
+  }
+  return keys
+}
+/// EDID text serials of connected displays of this vendor and model (Apple silicon framebuffers).
+func textSerials(vendor: UInt32, model: UInt32) -> [String] {
+  var it: io_iterator_t = 0
+  guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOMobileFramebufferShim"), &it) == KERN_SUCCESS else { return [] }
+  defer { IOObjectRelease(it) }
+  var out: [String] = []
+  while case let svc = IOIteratorNext(it), svc != 0 {
+    defer { IOObjectRelease(svc) }
+    guard let attrs = IORegistryEntryCreateCFProperty(svc, "DisplayAttributes" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? [String: Any],
+          let p = attrs["ProductAttributes"] as? [String: Any],
+          (p["LegacyManufacturerID"] as? Int) == Int(vendor), (p["ProductID"] as? Int) == Int(model),
+          let text = p["AlphanumericSerialNumber"] as? String, !text.isEmpty else { continue }
+    out.append(text)
+  }
+  return out.sorted()
 }
 func isDocked() -> Bool {
   if dockDisplay.isEmpty { return true }   // "any location"
-  return NSScreen.screens.contains { s in
-    guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
-    return displayKey(CGDirectDisplayID(n.uint32Value)) == dockDisplay
-  }
+  return connectedDisplayKeys().contains(dockDisplay)
 }
 
 var awake = true
 var sessionActive = true
 
-/// Someone is using the speaker on Bluetooth, Wi-Fi, TV or optical: locking this Mac shouldn't cut them off.
-func speakerOnOtherSource() -> Bool {
-  MainActor.assumeIsolated {
-    guard let m = menuBar?.model, m.reachable else { return false }
-    return !["usb", "standby"].contains(m.source)
+/// The speaker's source right now (asked, not remembered), or nil if it doesn't answer in time.
+func currentSourceSync(timeout: TimeInterval) -> String? {
+  guard !host.isEmpty else { return nil }
+  var c = URLComponents(); c.scheme = "http"; c.host = host; c.path = "/api/getData"
+  c.queryItems = [.init(name: "path", value: "settings:/kef/play/physicalSource"), .init(name: "roles", value: "value")]
+  guard let url = c.url else { return nil }
+  var req = URLRequest(url: url, timeoutInterval: timeout); req.cachePolicy = .reloadIgnoringLocalCacheData
+  let sem = DispatchSemaphore(value: 0); var out: String?
+  URLSession.shared.dataTask(with: req) { data, _, _ in
+    if let data, let a = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+      out = a.first?["kefPhysicalSource"] as? String
+    }
+    sem.signal()
+  }.resume()
+  sem.wait()
+  return out
+}
+
+/// Standby, unless someone is using the speaker on Bluetooth, Wi-Fi, TV or optical: locking or sleeping
+/// this Mac shouldn't cut them off. Synchronous (call off the main thread, or at sleep).
+@discardableResult
+func standbyUnlessBusy(attempts: Int, timeout: TimeInterval, gen: Int? = nil) -> Bool {
+  if let src = currentSourceSync(timeout: 2), !["usb", "standby"].contains(src) {
+    log("speaker is playing \(src): left on"); return true
   }
+  return setSource("standby", attempts: attempts, timeout: timeout, gen: gen)
 }
 
 /// Single source of truth: speaker on iff awake, our session in front, unlocked and docked.
@@ -421,12 +478,11 @@ func update(_ why: String, syncOff: Bool = false) {
     // Only reached if we were on, i.e. we were docked at home moments ago, so the
     // speaker is very likely reachable. If not (e.g. undocked and left), one quick try, then give up.
     if !autoPower {}
-    else if speakerOnOtherSource() { log("speaker is playing another source: left on") }
-    else if syncOff { _ = setSource("standby", attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
+    else if syncOff { standbyUnlessBusy(attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
     else {
       standbyPending = true
       apiQueue.async {
-        let ok = setSource("standby", attempts: 2, gen: gen)
+        let ok = standbyUnlessBusy(attempts: 2, timeout: 5, gen: gen)
         DispatchQueue.main.async { if gen == currentPowerGen() && ok { standbyPending = false } }
       }
     }
@@ -445,7 +501,7 @@ wnc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: 
   // Locked just before (the usual order): that standby went out async and may not have landed yet.
   if !active && autoPower && standbyPending {
     _ = bumpPowerGen()
-    if setSource("standby", attempts: 1, timeout: 3) { standbyPending = false }
+    if standbyUnlessBusy(attempts: 1, timeout: 3) { standbyPending = false }
   }
   update("sleep", syncOff: true)
 }
