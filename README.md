@@ -28,11 +28,20 @@
 - **Only at your desk.** Optionally, it only acts when a chosen display is connected, matched by serial number. Unlocking somewhere else won't power on a speaker you can't hear.
 - **Speaker tuning.** Change desk mode, wall mode, bass extension and treble right in the menu. The settings are saved on the speaker.
 - **Source switching.** Switch between USB, Wi-Fi, Bluetooth, TV and optical.
+- **Widgets and Control Center.** A desktop widget with status, a power button and the sources, and a power toggle for Control Center or the menu bar (macOS 26).
+- **Shortcuts and Siri.** Turn on, standby, toggle and switch source, for Shortcuts, Siri and Spotlight.
+- **Keyboard shortcut.** Press ⌃⌥⌘K anywhere to turn the speaker on or off.
 
 <p align="center">
   <img src="docs/screenshots/tune-treble.png" width="300" alt="Treble slider">
   &nbsp;
   <img src="docs/screenshots/tune-desk-dark.png" width="300" alt="Desk mode, dark mode">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/widget-medium.png" width="364" alt="Medium widget">
+  &nbsp;
+  <img src="docs/screenshots/widget-small-dark.png" width="170" alt="Small widget in standby, dark mode">
 </p>
 
 <p align="center">
@@ -64,12 +73,13 @@ Built and tested with the **KEF LSX II** on firmware 3.1. It should work with ot
 ## Build it yourself
 
 ```sh
+brew install xcodegen
 git clone https://github.com/mrtnplm/KEFControl.git
 cd KEFControl
 ./build.sh --install          # builds a universal app and installs it in /Applications
 ```
 
-You need the Xcode command line tools (`xcode-select --install`). Without a signing identity, the app is signed ad hoc, which is fine on your own Mac. Set `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to change that. `scripts/release.sh` makes the release DMG (it needs [dmgbuild](https://github.com/dmgbuild/dmgbuild): `pipx install dmgbuild`).
+You need Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The Xcode project is generated from `project.yml`. Without a signing identity, the app is signed ad hoc, which runs on your own Mac, but the widgets then can't read the app's status. Set `DEVELOPMENT_TEAM`, `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to sign with your own team. `scripts/release.sh` makes the release DMG (it needs [dmgbuild](https://github.com/dmgbuild/dmgbuild): `pipx install dmgbuild`).
 
 `KEFControl --render-preview <dir>` renders every screen to PNG without touching the speaker. That is how the screenshots above were made.
 
@@ -77,13 +87,15 @@ You need the Xcode command line tools (`xcode-select --install`). Without a sign
 
 KEF speakers have a local HTTP API (`/api/getData`, `/api/setData`). Power and source use `settings:/kef/play/physicalSource`, and volume uses `player:volume`. On current firmware, tuning changes (`kef:eqProfile/v2`) must be signed: an HMAC-SHA256 signature with an AES-256-encrypted value, keyed from the speaker's web password, which is empty by default. The signing scheme comes from the [Home Assistant KEF integration](https://github.com/EvotecIT/homeassistant-kef).
 
+The widgets and Shortcuts actions don't talk to the speaker themselves. They ask the running app (by distributed notification), and the app shares its status with them through an app group.
+
 On the audio side, it uses CoreAudio to choose the output device, hold the format and run a silent IOProc. It recognises displays by their EDID vendor, model and serial number.
 
-The settings are in the `com.martin.kefcontrol` defaults domain, and a log is at `~/Library/Application Support/KEFControl/log.txt`. You can open it from Settings.
+The settings are in the `com.mrtnplm.kefcontrol` defaults domain, and a log is at `~/Library/Application Support/KEFControl/log.txt`. You can open it from Settings.
 
 ## Uninstall
 
-Turn off **Open at login** in Settings, quit the app, and move it to the Trash. To remove its settings too, run `defaults delete com.martin.kefcontrol`.
+Turn off **Open at login** in Settings, quit the app, and move it to the Trash. To remove its settings too, run `defaults delete com.mrtnplm.kefcontrol`.
 
 ---
 
