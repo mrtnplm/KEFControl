@@ -55,6 +55,12 @@ The app lives only in the menu bar, with no Dock icon. It adds itself to **Open 
 
 Built and tested with the **KEF LSX II** on firmware 3.1. It should work with other speakers on KEF's W2 platform that have USB audio input and the same local API, such as the LSX II LT, LS50 Wireless II and LS60 Wireless, but those haven't been tested. Reports are welcome.
 
+## Feedback
+
+- 💡 [Request a feature](https://github.com/mrtnplm/KEFControl/issues/new?template=feature_request.yml)
+- 🐞 [Report a bug](https://github.com/mrtnplm/KEFControl/issues/new?template=bug_report.yml)
+- 🔊 [Tell us how it works with your speaker](https://github.com/mrtnplm/KEFControl/issues/new?template=speaker_report.yml)
+
 ## Build it yourself
 
 ```sh
