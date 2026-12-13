@@ -10,6 +10,7 @@ import ServiceManagement
 import CoreAudio
 import CryptoKit
 import SwiftUI
+import WidgetKit
 
 var menuBar: MenuBar?
 
@@ -192,6 +193,7 @@ final class SpeakerModel: ObservableObject {
         if isOn == on { Haptics.done(); break }
       }
       withAnimation(.snappy) { pending = nil }
+      menuBar?.publishStatus()
     }
   }
   /// Optimistic: highlight moves now, reverts if the speaker doesn't follow.
@@ -450,7 +452,7 @@ struct MiniSwitch: View {
 // MARK: open at login
 /// A hand-made LaunchAgent (the developer's setup) also keeps the app running; then the login item stays off.
 let launchAgentInstalled = prefs.string(forKey: "previewName") == nil && FileManager.default.fileExists(atPath: FileManager.default.homeDirectoryForCurrentUser
-  .appendingPathComponent("Library/LaunchAgents/com.martin.kefcontrol.plist").path)
+  .appendingPathComponent("Library/LaunchAgents/com.mrtnplm.kefcontrol.plist").path)
 
 /// Downloaded copies run from Downloads (or a randomized read-only path). Offer to move into
 /// /Applications, relaunch from there and quit this copy.
@@ -1139,6 +1141,7 @@ struct SettingsView: View {
   @AppStorage("keepAlive", store: prefs) var keepAlivePref = true
   @AppStorage("setOutput", store: prefs) var setOutputPref = true
   @AppStorage("lockFormat", store: prefs) var lockFormatPref = true
+  @AppStorage("hotkey", store: prefs) private var hotkeyPref = true
   @AppStorage("startVolume", store: prefs) var startVolumePref = 50
   @State var handoffList: [String] = handoffDevices
   @State private var chooseHeadsets = false
@@ -1369,6 +1372,10 @@ struct SettingsView: View {
           saved(lockFormatPref ? "Format locked" : "Format unlocked")
         }
       }
+      SRow(symbol: "command", color: .indigo, title: "Keyboard shortcut",
+           subtitle: hotkeyPref ? "\(Hotkey.display) turns the speaker on or off" : "Off") {
+        MiniSwitch(isOn: $hotkeyPref).onChange(of: hotkeyPref) { Hotkey.apply(); saved(hotkeyPref ? "\(Hotkey.display) on" : "Shortcut off") }
+      }
       levelRow
     }
   }
@@ -1476,6 +1483,14 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     popover.contentViewController = hc
     refreshIcon()
     if host.isEmpty { autoPickSpeaker() }
+    // Widgets, Control Center and Shortcuts: commands run here, in the app that owns the speaker.
+    KEFCommand.handler = { [weak self] c in self?.perform(c) }
+    for c in KEFCommand.allCases {
+      DistributedNotificationCenter.default().addObserver(forName: c.notification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.perform(c) }
+      }
+    }
+    Hotkey.apply()
     startTimer(20)
     Task { await model.refresh() }
   }
@@ -1498,7 +1513,33 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     Task { try? await Task.sleep(nanoseconds: 1_500_000_000); await model.refresh() }
   }
 
+  func perform(_ c: KEFCommand) {
+    log("command: \(c.rawValue)")
+    switch c {
+    case .on: model.setPower(true)
+    case .off: model.setPower(false)
+    case .toggle: model.setPower(!model.isOn)
+    case .usb where !model.isOn: model.setPower(true)   // waking on USB = the full power-on (output, volume)
+    default: model.setSource(c.rawValue)
+    }
+    publishStatus()
+  }
+
+  /// Snapshot for the widget and the Control Center control; reloads them only when something changed.
+  func publishStatus() {
+    let m = model
+    let detail = [KEFShared.label(m.source), m.format.map { $0.components(separatedBy: " · ").first ?? $0 }]
+      .compactMap { $0 }.joined(separator: " · ")
+    let s = KEFShared.Status(name: m.name, reachable: m.reachable, on: m.isOn,
+                             pending: m.pending.map { $0 == .waking ? "waking" : "sleeping" },
+                             source: m.source, handedOff: m.handedOff, detail: m.source == "usb" ? detail : KEFShared.label(m.source))
+    guard KEFShared.write(s) else { return }
+    WidgetCenter.shared.reloadAllTimelines()
+    if #available(macOS 26.0, *) { ControlCenter.shared.reloadAllControls() }
+  }
+
   func refreshIcon() {
+    publishStatus()
     let symbol = !model.reachable && model.loaded ? "hifispeaker.badge.exclamationmark" : (model.isOn ? "hifispeaker.fill" : "hifispeaker")
     let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "KEF speaker")
       ?? NSImage(systemSymbolName: "hifispeaker", accessibilityDescription: "KEF speaker")

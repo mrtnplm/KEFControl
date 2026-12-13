@@ -20,18 +20,18 @@
 //
 //  Menu bar: a speaker icon (only while docked) opens a controller for the speaker
 //  (power, source, volume, mute, sound readout) and the helper's behaviour (Controller.swift).
-//  Settings live in the defaults domain com.martin.kefcontrol. Log: ~/Library/Application Support/KEFControl/log.txt
+//  Settings live in the defaults domain com.mrtnplm.kefcontrol. Log: ~/Library/Application Support/KEFControl/log.txt
 //
 // Build: ./build.sh (see README)
 import AppKit
 import CoreAudio
 import Foundation
 
-// MARK: settings (changed live from the menu bar; defaults domain com.martin.kefcontrol)
+// MARK: settings (changed live from the menu bar; defaults domain com.mrtnplm.kefcontrol)
 // KEFControl.app: settings live in the app's own defaults domain.
-let prefs = Bundle.main.bundleIdentifier == "com.martin.kefcontrol" ? UserDefaults.standard : UserDefaults(suiteName: "com.martin.kefcontrol")!
+let prefs = Bundle.main.bundleIdentifier == "com.mrtnplm.kefcontrol" ? UserDefaults.standard : UserDefaults(suiteName: "com.mrtnplm.kefcontrol")!
 prefs.register(defaults: [
-  "autoPower": true, "keepAlive": true, "setOutput": true, "startVolume": 50, "lockFormat": true, "handoff": true,
+  "autoPower": true, "keepAlive": true, "setOutput": true, "startVolume": 50, "lockFormat": true, "handoff": true, "hotkey": true,
   // Which speaker: its network host and the Mac audio device it shows up as over USB.
   // Empty host = not chosen yet: the app picks the speaker by itself if exactly one is on the network.
   "speakerHost": "", "speakerLabel": "", "audioDevice": "LSX II",
@@ -40,6 +40,17 @@ prefs.register(defaults: [
   // Outputs that count as "using a headset" (device UIDs); empty = any USB/Bluetooth/AirPlay output.
   "handoffDevices": [String](),
 ])
+// One-time move from the old bundle id (com.martin.kefcontrol, before 1.1): copy what was set there.
+// Compares saved values only (persistent domains): registered defaults would make every key look set.
+if !prefs.bool(forKey: "migratedFromOldID"),
+   let old = UserDefaults.standard.persistentDomain(forName: "com.martin.kefcontrol") {
+  let mine = UserDefaults.standard.persistentDomain(forName: "com.mrtnplm.kefcontrol") ?? [:]
+  var moved: [String] = []
+  for (k, v) in old where mine[k] == nil { prefs.set(v, forKey: k); moved.append(k) }
+  moved.sort()
+  prefs.set(true, forKey: "migratedFromOldID")
+  if !moved.isEmpty { DispatchQueue.main.async { log("settings moved from com.martin.kefcontrol: \(moved.joined(separator: ", "))") } }
+}
 var host: String { prefs.string(forKey: "speakerHost") ?? "" }
 var deviceName: String { prefs.string(forKey: "audioDevice") ?? "" }
 var dockDisplay: String { prefs.string(forKey: "dockDisplay") ?? "" }

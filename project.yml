@@ -1,0 +1,76 @@
+# Xcode project definition. Generate with: xcodegen generate   (build.sh does it for you)
+name: KEFControl
+options:
+  bundleIdPrefix: com.mrtnplm
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_HARDENED_RUNTIME: YES
+    DEAD_CODE_STRIPPING: YES
+    KEF_APP_GROUP: "$(TeamIdentifierPrefix)com.mrtnplm.kefcontrol"
+targets:
+  KEFControl:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/App
+      - Sources/Shared
+      - path: Resources/AppIcon.icns
+        buildPhase: resources
+    dependencies:
+      - target: KEFControlWidgets
+        embed: true
+    info:
+      path: build/gen/KEFControl-Info.plist
+      properties:
+        CFBundleName: KEFControl
+        CFBundleDisplayName: KEFControl
+        CFBundleIconFile: AppIcon
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: MIT License
+        NSBonjourServices: [_kef-info._tcp]
+        NSLocalNetworkUsageDescription: KEFControl talks to your KEF speaker on the local network to power it on and off.
+        KEFAppGroup: "$(KEF_APP_GROUP)"
+    entitlements:
+      path: build/gen/KEFControl.entitlements
+      properties:
+        com.apple.security.application-groups: ["$(KEF_APP_GROUP)"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mrtnplm.kefcontrol
+        PRODUCT_NAME: KEFControl
+  KEFControlWidgets:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - Sources/Widgets
+      - Sources/Shared
+    info:
+      path: build/gen/KEFControlWidgets-Info.plist
+      properties:
+        CFBundleDisplayName: KEFControl
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        KEFAppGroup: "$(KEF_APP_GROUP)"
+    entitlements:
+      path: build/gen/KEFControlWidgets.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: ["$(KEF_APP_GROUP)"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mrtnplm.kefcontrol.widgets
+        PRODUCT_NAME: KEFControlWidgets
