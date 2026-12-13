@@ -33,7 +33,7 @@ xcodebuild -project KEFControl.xcodeproj -scheme KEFControl -configuration Relea
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" \
   DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" KEF_APP_GROUP="$GROUP" "${SIGNING[@]}" build 2>&1 \
-  | grep -vE "DVTPlugIn|DVTCoreDevice|CoreDevice|iOSSimulator|^Details: " || true
+  | grep -vE "DVTPlugIn|DVTCoreDevice|CoreDevice|iOSSimulator|CoreSimulator|^Details: |^Failure Reason: |^Recovery Suggestion: " || true
 [[ ${pipestatus[1]} -eq 0 ]] || { echo "xcodebuild failed"; exit 1; }
 rm -rf "$APP" && cp -R build/dd/Build/Products/Release/KEFControl.app "$APP"
 
