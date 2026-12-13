@@ -63,7 +63,7 @@ cd KEFControl
 ./build.sh --install          # builds a universal app and installs it in /Applications
 ```
 
-You need the Xcode command line tools (`xcode-select --install`). Without a signing identity, the app is signed ad hoc, which is fine on your own Mac. Set `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to change that. `scripts/release.sh` makes the release DMG.
+You need the Xcode command line tools (`xcode-select --install`). Without a signing identity, the app is signed ad hoc, which is fine on your own Mac. Set `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to change that. `scripts/release.sh` makes the release DMG (it needs [dmgbuild](https://github.com/dmgbuild/dmgbuild): `pipx install dmgbuild`).
 
 `KEFControl --render-preview <dir>` renders every screen to PNG without touching the speaker. That is how the screenshots above were made.
 

@@ -14,12 +14,14 @@ codesign --verify --deep --strict build/KEFControl.app
 
 mkdir -p dist
 DMG=dist/KEFControl-$VERSION.dmg
-STAGE=$(mktemp -d)
-trap 'rm -rf "$STAGE"' EXIT
-cp -R build/KEFControl.app "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
+# Installer window: background art + icon layout, written by dmgbuild (no Finder scripting).
+DMGBUILD="${DMGBUILD:-$(command -v dmgbuild || true)}"
+[[ -z "$DMGBUILD" ]] && { echo "Needs dmgbuild: pipx install dmgbuild (or set DMGBUILD=/path/to/dmgbuild)"; exit 1; }
+swiftc -O tools/make-dmg-background.swift -o build/make-dmg-background
+build/make-dmg-background build/dmg
+tiffutil -cathidpicheck build/dmg/background.png build/dmg/background@2x.png -out build/dmg/background.tiff 2>/dev/null
 rm -f "$DMG"
-hdiutil create -quiet -volname "KEFControl" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$DMG"
+"$DMGBUILD" -s scripts/dmg-settings.py -D app=build/KEFControl.app -D background=build/dmg/background.tiff "KEFControl" "$DMG"
 codesign -s "$SIGN_IDENTITY" --timestamp "$DMG"
 
 if [[ "${1:-}" == "--notarize" ]]; then
