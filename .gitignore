@@ -4,3 +4,5 @@ local.env
 *.log
 log.txt
 .DS_Store
+CLAUDE.local.md
+.session/
