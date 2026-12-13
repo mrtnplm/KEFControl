@@ -24,6 +24,17 @@ rm -f "$DMG"
 "$DMGBUILD" -s scripts/dmg-settings.py -D app=build/KEFControl.app -D background=build/dmg/background.tiff "KEFControl" "$DMG"
 codesign -s "$SIGN_IDENTITY" --timestamp "$DMG"
 
+# Check the app as users get it: inside the finished DMG, and after a copy out of it.
+MNT=$(mktemp -d)
+hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG" >/dev/null
+trap 'hdiutil detach "$MNT" >/dev/null 2>&1 || true' EXIT
+codesign --verify --deep --strict "$MNT/KEFControl.app"
+COPY=$(mktemp -d); ditto "$MNT/KEFControl.app" "$COPY/KEFControl.app"
+codesign --verify --deep --strict "$COPY/KEFControl.app"
+rm -rf "$COPY"
+hdiutil detach "$MNT" >/dev/null; trap - EXIT
+echo "DMG app signature ok"
+
 if [[ "${1:-}" == "--notarize" ]]; then
   xcrun notarytool submit "$DMG" --keychain-profile "${NOTARY_PROFILE:-kefcontrol}" --wait
   xcrun stapler staple "$DMG"

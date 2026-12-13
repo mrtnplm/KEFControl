@@ -9,7 +9,8 @@ format = "UDZO"
 filesystem = "HFS+"
 files = [app]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = [appname]
+# No hide_extensions: it sets FinderInfo on the bundle root, which breaks `codesign --verify --strict`
+# (Finder hides ".app" anyway).
 
 # Window: fixed size, no toolbar, sidebar, status bar or path bar.
 background = defines["background"]        # background.png (+ background@2x.png next to it)

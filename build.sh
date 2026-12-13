@@ -52,10 +52,15 @@ PLIST
 ent build/gen/app.entitlements false
 ent build/gen/widgets.entitlements true
 TS=(--timestamp=none); [[ "$SIGN_IDENTITY" != "-" ]] && TS=(--timestamp)
-codesign -f -s "$SIGN_IDENTITY" --options runtime "${TS[@]}" --entitlements build/gen/widgets.entitlements \
-  "$APP/Contents/PlugIns/KEFControlWidgets.appex" 2>&1 | grep -v "replacing existing" || true
-codesign -f -s "$SIGN_IDENTITY" --options runtime "${TS[@]}" --entitlements build/gen/app.entitlements \
-  "$APP" 2>&1 | grep -v "replacing existing" || true
+sign() { # $1 = entitlements, $2 = bundle; shows codesign's own error and stops on failure
+  local out
+  if ! out=$(codesign -f -s "$SIGN_IDENTITY" --options runtime "${TS[@]}" --entitlements "$1" "$2" 2>&1); then
+    echo "$out" >&2; echo "codesign failed: $2" >&2; exit 1
+  fi
+  echo "$out" | grep -v "replacing existing" || true
+}
+sign build/gen/widgets.entitlements "$APP/Contents/PlugIns/KEFControlWidgets.appex"
+sign build/gen/app.entitlements "$APP"
 codesign --verify --deep --strict "$APP"
 echo "built $APP ($VERSION)"
 
