@@ -17,17 +17,17 @@ import IOKit
 var kvmMode: Bool { prefs.bool(forKey: "kvmMode") }
 var kvmHub: String { prefs.string(forKey: "kvmHub") ?? "" }
 
-private func usbInt(_ e: io_registry_entry_t, _ key: String) -> Int? {
+func usbInt(_ e: io_registry_entry_t, _ key: String) -> Int? {
   IORegistryEntryCreateCFProperty(e, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int
 }
-private func usbString(_ e: io_registry_entry_t, _ key: String) -> String? {
+func usbString(_ e: io_registry_entry_t, _ key: String) -> String? {
   IORegistryEntryCreateCFProperty(e, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String
 }
 private func isUSBDevice(_ e: io_registry_entry_t) -> Bool { IOObjectConformsTo(e, "IOUSBHostDevice") != 0 }
 private func idPair(_ e: io_registry_entry_t) -> String { "\(usbInt(e, "idVendor") ?? 0):\(usbInt(e, "idProduct") ?? 0)" }
 
 /// Hub chain from the Mac's port down to `e`, `e` excluded: its USB device parents (all hubs), top first.
-private func parentChain(_ e: io_registry_entry_t) -> [String] {
+func parentChain(_ e: io_registry_entry_t) -> [String] {
   var chain: [String] = []
   var cur = e; IOObjectRetain(cur)
   while true {
@@ -42,7 +42,7 @@ private func parentChain(_ e: io_registry_entry_t) -> [String] {
   return chain
 }
 
-private func forEachUSBDevice(_ body: (io_registry_entry_t) -> Bool) {
+func forEachUSBDevice(_ body: (io_registry_entry_t) -> Bool) {
   var it: io_iterator_t = 0
   guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &it) == KERN_SUCCESS else { return }
   defer { IOObjectRelease(it) }
@@ -130,7 +130,7 @@ func learnDeskHub() {
 }
 
 // MARK: per-Mac volume
-// Each switch counts as a power-on, which would set "Speaker level" every time. Instead the Mac
+// Each switch counts as a power-on, which would set "Volume at power-on" every time. Instead the Mac
 // that loses the desk notes the speaker's volume, and gets it back when the desk returns.
 // Read at the USB removal itself, before the other Mac (which waits for the hub to settle) sets its own.
 
@@ -164,7 +164,7 @@ func noteVolumeForHandover() { readVolume(timeout: 0.5) }
 func kvmPoll() { if kvmActive { readVolume(timeout: 2) } }
 /// The desk was switched away: give this Mac's volume back when it returns.
 func markHandedOver() { prefs.set(true, forKey: "kvmHandedOver") }
-/// Volume for a power-on: this Mac's own after a handover, else "Speaker level" (0 = leave alone).
+/// Volume for a power-on: this Mac's own after a handover, else "Volume at power-on" (0 = leave alone).
 func powerOnVolume() -> Int {
   defer { prefs.set(false, forKey: "kvmHandedOver") }
   let mine = prefs.integer(forKey: "kvmVolume")
@@ -250,6 +250,7 @@ private func usbSettled() {
   removalPending = false
   let here = deskHubPresent(), was = hubWasHere
   hubWasHere = here
+  defer { checkStuckUSB("USB change") }   // the KEF's USB chip may have come up in update mode
   guard !kvmHub.isEmpty, let was, was != here else {
     if kvmMode { update("poll") }   // other USB changes: re-check, nothing more
     return

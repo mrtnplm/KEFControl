@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mrtnplm/KEFControl/releases/latest"><b>Download the latest release</b></a> · macOS 15 or later · Apple silicon and Intel
+  <a href="https://github.com/mrtnplm/KEFControl/releases/latest"><b>Download the latest release</b></a> · <a href="CHANGELOG.md">What's new</a> · macOS 15 or later · Apple silicon and Intel
 </p>
 
 <p align="center">
@@ -23,9 +23,10 @@
 
 - **Follows your Mac.** When you unlock or wake the Mac, the speaker turns on, switches to USB and becomes the sound output. When you lock it or it sleeps, the speaker goes to standby.
 - **No crackle after silence.** Many USB DACs lose their lock when nothing plays and pop when sound starts again. KEFControl sends silence to the speaker while it's on, so the connection stays locked. It can also hold the stream at 48 kHz / 24-bit so apps don't switch it.
-- **A sensible volume range.** It sets the speaker's own volume when it turns on (50 by default), so the Mac's volume keys have a usable range.
+- **Stays on while you use it.** The speaker's own auto-standby turns it off after a while without sound, even with the Mac in use. KEFControl turns it back on. If you switch it off yourself (remote, KEF Connect, the speaker's button or the menu), it stays off until you next unlock.
+- **Two clear volumes.** The menu's slider is the speaker's own volume right now. It follows changes made anywhere else (remote, KEF Connect) within a second. **Volume at power-on** in Settings (50 by default) is where the speaker starts each time it turns on, so the Mac's volume keys always have room. It shows as a small tick on the menu's slider. Set it all the way left to keep the last volume.
 - **Headset handoff.** Choose headphones as the output and the speaker goes to standby. Switch back and it comes back on.
-- **Only at your desk.** Optionally, it only acts when a chosen display is connected, matched by serial number. Unlocking somewhere else won't power on a speaker you can't hear.
+- **Only at your desk.** Optionally, it only acts when a chosen display is connected, matched by serial number. Unlocking somewhere else won't power on a speaker you can't hear. Away from the desk the menu bar icon is dimmed and the speaker is left alone. A display that blinks off for a moment doesn't count as leaving.
 - **Shared monitor (KVM).** If your monitor switches between computers and the speaker is on its USB, the speaker follows the monitor. See [Monitor with a KVM switch](#monitor-with-a-kvm-switch).
 - **Speaker tuning.** Change desk mode, wall mode, bass extension and treble right in the menu. The settings are saved on the speaker.
 - **Source switching.** Switch between USB, Wi-Fi, Bluetooth, TV and optical.
@@ -67,7 +68,7 @@ Some monitors switch their USB hub between two computers along with the picture.
 
 - The Mac the monitor is switched to has the speaker: it turns the speaker on when unlocked, and puts it in standby when locked or asleep.
 - The Mac you switched away from lets go without turning the speaker off, because the other Mac is using it now. Its hotkey, widget and Control Center toggle do nothing until the monitor comes back.
-- Each Mac keeps its own volume. Switch back and you get the volume you left with, not the **Speaker level** setting.
+- Each Mac keeps its own volume. Switch back and you get the volume you left with, not the **Volume at power-on** setting.
 
 Many monitors still report their display to a computer after switching away, so KEFControl doesn't go by the display. It checks the USB hub the speaker is plugged into. It learns that hub the first time it sees the speaker over USB, so turn the speaker on once on each Mac with the monitor switched to it. Settings shows whether the monitor is on this Mac.
 
@@ -103,13 +104,13 @@ You need Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The Xcode 
 
 ## How it talks to the speaker
 
-KEF speakers have a local HTTP API (`/api/getData`, `/api/setData`). Power and source use `settings:/kef/play/physicalSource`, and volume uses `player:volume`. On current firmware, tuning changes (`kef:eqProfile/v2`) must be signed: an HMAC-SHA256 signature with an AES-256-encrypted value, keyed from the speaker's web password, which is empty by default. The signing scheme comes from the [Home Assistant KEF integration](https://github.com/EvotecIT/homeassistant-kef).
+KEF speakers have a local HTTP API (`/api/getData`, `/api/setData`). Power and source use `settings:/kef/play/physicalSource`, and volume uses `player:volume`. Changes made elsewhere arrive through the speaker's event queue (`/api/event/modifyQueue`, then a long-poll on `/api/event/pollQueue`). On current firmware, tuning changes (`kef:eqProfile/v2`) must be signed: an HMAC-SHA256 signature with an AES-256-encrypted value, keyed from the speaker's web password, which is empty by default. The signing scheme comes from the [Home Assistant KEF integration](https://github.com/EvotecIT/homeassistant-kef).
 
 The widgets and Shortcuts actions don't talk to the speaker themselves. They ask the running app (by distributed notification), and the app shares its status with them through an app group.
 
 On the audio side, it uses CoreAudio to choose the output device, hold the format and run a silent IOProc. It recognises displays by their EDID vendor, model and serial number.
 
-The settings are in the `com.mrtnplm.kefcontrol` defaults domain, and a log is at `~/Library/Application Support/KEFControl/log.txt`. You can open it from Settings.
+The settings are in the `com.mrtnplm.kefcontrol` defaults domain, and a log is at `~/Library/Application Support/KEFControl/log.txt`. You can open it from Settings. For a bug report, use **Copy diagnostics** (the stethoscope in Settings). It copies your settings and the recent log, with the speaker's name and address, display serials and your user and computer names removed.
 
 ## Uninstall
 
