@@ -14,6 +14,8 @@ enum Radius {
 
 /// macOS 26 (Liquid Glass) and the user hasn't asked for less transparency.
 @MainActor var glassUI: Bool {
+  // Preview renders can't capture glass (cacheDisplay skips it): they show the solid look instead.
+  if previewMode { return false }
   if #available(macOS 26, *) { return !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
   return false
 }
@@ -53,7 +55,7 @@ extension View {
 
   /// Things that float over other windows (the volume HUD, toasts): real glass on macOS 26.
   @ViewBuilder func floatingGlass<S: Shape>(_ shape: S) -> some View {
-    if #available(macOS 26, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+    if #available(macOS 26, *), !previewMode, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
       glassEffect(.regular, in: shape)
     } else {
       background(.regularMaterial, in: shape).overlay(shape.stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
@@ -84,7 +86,7 @@ struct PanelTransition: ViewModifier {
 struct PowerButtonStyleModifier: ViewModifier {
   let isOn: Bool
   func body(content: Content) -> some View {
-    if #available(macOS 26, *) {
+    if #available(macOS 26, *), !previewMode {
       if isOn { content.buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.accentColor) }
       else { content.buttonStyle(.glass).buttonBorderShape(.circle) }
     } else {

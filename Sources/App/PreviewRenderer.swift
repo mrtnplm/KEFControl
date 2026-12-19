@@ -8,19 +8,29 @@ import SwiftUI
 import WidgetKit
 
 // MARK: dev: render the views to PNGs (KEFControl --render-preview DIR); touches nothing
+/// Borderless, but key: controls render active (accent switches and buttons), as in the real popover.
+final class PreviewWindow: NSWindow {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { true }
+}
+
 @MainActor
 func renderPreviews(to dir: String) {
   let model = SpeakerModel(), discovery = Discovery()
   func shot(_ view: some View, _ file: String, dark: Bool) async {
     let v = NSHostingView(rootView: view.padding(12).frame(width: 340).background(Color(nsColor: .windowBackgroundColor)))
-    let w = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    let w = PreviewWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
     w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     v.wantsLayer = true
     v.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-    w.contentView = v; v.layoutSubtreeIfNeeded(); w.setContentSize(v.fittingSize); w.orderBack(nil)
+    w.contentView = v; v.layoutSubtreeIfNeeded(); w.setContentSize(v.fittingSize)
+    // Far off screen: key and active without showing up on the user's desktop.
+    w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+    NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil)
     try? await Task.sleep(nanoseconds: 500_000_000)
-    v.layoutSubtreeIfNeeded(); w.setContentSize(v.fittingSize)
+    v.layoutSubtreeIfNeeded(); w.setContentSize(v.fittingSize); v.setFrameSize(v.fittingSize)
     try? await Task.sleep(nanoseconds: 200_000_000)
+    v.layoutSubtreeIfNeeded(); v.setFrameSize(v.fittingSize)   // exactly the content: no empty band at an edge
     let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
     w.orderOut(nil)
@@ -89,7 +99,15 @@ func renderPreviews(to dir: String) {
       NSGraphicsContext.restoreGraphicsState()
       try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
     }
-    model.handedOff = false; model.away = true
+    // First run: the speakers found on the network, right in the menu.
+    model.handedOff = false
+    discovery.speakers = [FoundSpeaker(host: "preview-1", label: "Living Room", model: "LSX II"),
+                          FoundSpeaker(host: "preview-2", label: "Studio", model: "LS50 Wireless II")]
+    let realName = model.name; model.name = "KEF speaker"   // what a fresh install shows
+    await shot(MainView(model: model, discovery: discovery, previewTips: false, previewSetup: true) {}, "setup-light.png", dark: false)
+    await shot(MainView(model: model, discovery: discovery, previewTips: false, previewSetup: true) {}, "setup-dark.png", dark: true)
+    model.name = realName
+    model.away = true
     await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "away-light.png", dark: false)
     model.away = false
     exit(0)
