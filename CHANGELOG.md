@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.5 (2026-12-19)
+
+This release makes KEFControl quicker to reach and lighter to run. The speaker is a click, a right-click or a scroll away, and the app now knows when you're actually at your Mac.
+
+### New
+- **Right-click the menu bar icon** for a quick menu: turn the speaker on or off, pick a source, mute, open Settings or quit. No need to open the full menu for the everyday things.
+- **Scroll on the menu bar icon to change the volume.** One step per notch on a mouse wheel, smooth on a trackpad. A small volume bar appears under the icon while you scroll. Scrolling up is always louder, whatever your scroll direction setting.
+- **Mute.** Click the speaker symbol next to the volume slider, or use the quick menu. The slider dims while muted, and moving it unmutes. Muting from the remote or KEF Connect shows up in the menu too.
+- **Quit KEFControl.** There was no way to quit the app before. Now it's in the quick menu and in **Settings → About**. The speaker stays as it is.
+- **The speaker knows when you've stepped away.** If you leave the Mac unlocked and walk away, the speaker's own auto-standby now gets to do its job. KEFControl used to switch it straight back on, all night if need be. Now it lets it rest and turns it back on the moment you touch the keyboard or mouse, or the displays wake. "Away" means no keyboard or mouse for 3 minutes, or the displays asleep. Music keeps the speaker on by itself, since its auto-standby only counts silence.
+
+### Improved
+- **Much less traffic to the speaker, and less energy.** The menu now relies on the speaker's own live updates and only double-checks every few minutes, instead of asking two or three times every 20 seconds all day. While your Mac is locked or asleep, KEFControl doesn't talk to the speaker at all, and it picks up again the moment you unlock.
+- **The menu always opens on the controls,** even if you last closed it while in Settings.
+- **VoiceOver** can read and adjust the volume and tuning sliders.
+- **The log keeps its history.** When it grows past 1 MB, the old part moves to `log.1.txt` instead of being deleted, so it's still there right after an update or a problem.
+
+### Fixed
+- **Install in the update notification** now works even after KEFControl or the Mac has restarted since the notification arrived. It checks again first, then installs.
+- **Turning the speaker off from the menu** now cancels a power-on that's still on its way, so it can't switch back on a moment later.
+- **If the speaker's live updates fail right away** (possible on other KEF models or firmware), KEFControl now waits before trying again instead of retrying in a tight loop.
+- **Choosing the speaker again after a headset** resumes the silence stream at once, instead of up to 10 seconds later, when "Follow lock and unlock" is off.
+- **The format lock and the saved Mac volume** keep working if macOS reuses the speaker's audio device after an audio-system restart.
+- **Two copies writing the log at once,** for example while one is quitting, no longer overwrite each other's lines.
+
+### Under the hood
+- The app's decisions (keeping the speaker on, the desk display grace, the USB self-repair check, volume at power-on, removing personal details from diagnostics) now live as plain functions with unit tests (`scripts/test.sh`).
+- The menu bar code is split into files by what they do, and all of the app's blocking requests to the speaker now go through one small client.
+
 ## 1.4.1 (2026-12-19)
 
 ### New
