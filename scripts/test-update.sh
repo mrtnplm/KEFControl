@@ -57,6 +57,7 @@ defaults write $DOMAIN updateFeedURL "http://localhost:$PORT/appcast.xml"
 defaults write $DOMAIN updateTestAutoInstall -bool true
 MARK=$(wc -l < "$LOG")
 say "restarting $OLD in test mode"
+pkill -x KEFControl 2>/dev/null || true; sleep 1   # also a copy Sparkle started outside launchd
 launchctl kickstart -k gui/$(id -u)/$DOMAIN
 
 # 4. Wait for the new version to be running (Sparkle relaunches it).

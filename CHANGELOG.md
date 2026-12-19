@@ -2,6 +2,10 @@
 
 ## 1.4.1 (2026-12-19)
 
+### New
+- **Updates in one click.** Click **Install** and that's it: KEFControl downloads the update, checks it, and restarts by itself in about a second. The speaker isn't touched. Before, you had to click **Restart Now** as well.
+- **A notification when an update is out.** When KEFControl finds a new version on its own, it tells you once in Notification Center, with the main change and an **Install** button right in the notification. Click the notification to open the menu instead. macOS asks once whether KEFControl may send notifications, the first time there's an update. If you say no, the dot on the menu bar icon still shows it.
+
 ### Fixed
 - **Settings no longer jumps around.** Switching tabs used to resize the menu and slide the page sideways, and the tab icons bounced. Now every tab has the same height, so the menu stays still, and the page simply fades to the next tab.
 

@@ -10,6 +10,7 @@
 import AppKit
 import Sparkle
 import SwiftUI
+import UserNotifications
 
 /// What the update card shows. Main thread only.
 @MainActor
@@ -32,6 +33,8 @@ final class UpdateModel: ObservableObject {
   @Published var size: UInt64 = 0
   @Published var received: UInt64 = 0
   @Published var lastChecked: Date?
+  /// You clicked Install in this run: when it's ready, KEFControl restarts by itself ("Restarting…").
+  @Published var restartsByItself = false
   /// Something waits for you (shown as a dot on the menu bar icon).
   var needsAttention: Bool { [.askPermission, .available, .ready].contains(phase) }
   var progress: Double { size > 0 ? min(Double(received) / Double(size), 1) : 0 }
@@ -63,7 +66,7 @@ struct ReleaseNote: Hashable, Identifiable {
   }
 }
 
-final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
+final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotificationCenterDelegate {
   static let shared = Updates()
   @MainActor let model = UpdateModel()
   private(set) var updater: SPUUpdater!
@@ -82,6 +85,8 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     super.init()
     updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
     guard !previewMode else { return }
+    UNUserNotificationCenter.current().delegate = self
+    registerNotificationActions()
     do { try updater.start() } catch { log("updates: Sparkle didn't start: \(error.localizedDescription)") }
     if autoInstallTest {
       log("updates: test mode: checking now and installing without asking")
@@ -101,9 +106,14 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     guard updater.canCheckForUpdates else { return }
     updater.checkForUpdates()
   }
-  func install() { reply(.install) }
-  func later() { reply(.dismiss) }
-  func skip() { reply(.skip) }
+  func install() {
+    guard choiceReply != nil else { return }
+    ui { $0.restartsByItself = true }
+    clearNotification()
+    reply(.install)
+  }
+  func later() { clearNotification(); reply(.dismiss) }
+  func skip() { clearNotification(); reply(.skip) }
   func cancel() {
     if let c = cancelDownload { cancelDownload = nil; c() }
     else if let c = cancelCheck { cancelCheck = nil; c() }
@@ -147,8 +157,11 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
       m.lastChecked = Date()
     }
     // Already downloaded on an earlier run: straight to "ready".
+    ui { $0.restartsByItself = false }
     set(state.stage == .notDownloaded ? .available : .ready)
     log("update found: \(item.displayVersionString)")
+    // Found on its own (not Check Now): tell once per version, in Notification Center.
+    if !state.userInitiated && !autoInstallTest { notify(item) }
     if autoInstallTest { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.install() } }
   }
 
@@ -195,7 +208,12 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     set(.ready)
     ui { _ in Haptics.done() }
     log("update downloaded and verified")
-    if autoInstallTest { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.install() } }
+    // You already said Install: no second click. A short beat so "Restarting…" can be read, then restart
+    // (about a second; the speaker isn't touched). The test mode does the same.
+    if MainActor.assumeIsolated({ model.restartsByItself }) || autoInstallTest {
+      ui { $0.restartsByItself = true }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.reply(.install) }
+    }
   }
 
   func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
@@ -212,6 +230,57 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
   func dismissUpdateInstallation() {
     cancelCheck = nil; cancelDownload = nil; choiceReply = nil
     ui { m in if m.phase != .upToDate, !{ if case .failed = m.phase { return true }; return false }() { withAnimation(.snappy) { m.phase = .idle } } }
+  }
+
+  // MARK: notification (once per version)
+  private static let category = "update", installAction = "install"
+  private func registerNotificationActions() {
+    let install = UNNotificationAction(identifier: Self.installAction, title: "Install", options: [])
+    UNUserNotificationCenter.current().setNotificationCategories(
+      [UNNotificationCategory(identifier: Self.category, actions: [install], intentIdentifiers: [], options: [])])
+  }
+
+  private func notify(_ item: SUAppcastItem) {
+    let version = item.displayVersionString
+    guard prefs.string(forKey: "notifiedUpdate") != version else { return }
+    let c = UNUserNotificationCenter.current()
+    // Asked here, the first time there's actually something to tell (not at first launch).
+    c.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+      guard granted else { log("updates: notifications not allowed, the menu bar dot will do"); return }
+      let content = UNMutableNotificationContent()
+      content.title = "KEFControl \(version) is available"
+      // The first headline of the release notes, e.g. "Settings no longer jumps around."
+      let headline = ReleaseNote.parse(item.itemDescription).first { !$0.heading }.map { String($0.text.characters) }
+      content.body = headline ?? "Install it from the menu. Takes a second."
+      content.categoryIdentifier = Self.category
+      content.threadIdentifier = Self.category
+      c.add(UNNotificationRequest(identifier: Self.category, content: content, trigger: nil)) { err in
+        if let err { log("updates: notification failed: \(err.localizedDescription)") }
+        else { prefs.set(version, forKey: "notifiedUpdate"); log("updates: notified about \(version)") }
+      }
+    }
+  }
+  private func clearNotification() {
+    guard !previewMode else { return }
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.category])
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                              withCompletionHandler done: @escaping () -> Void) {
+    DispatchQueue.main.async {
+      if response.actionIdentifier == Self.installAction {
+        log("updates: Install from the notification")
+        self.install()
+      } else {
+        MainActor.assumeIsolated { menuBar?.showPopover() }   // the notification itself: show the card
+      }
+      done()
+    }
+  }
+  /// Shown even while the menu is open.
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                              withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    done([.banner, .list])
   }
 
   // MARK: SPUUpdaterDelegate

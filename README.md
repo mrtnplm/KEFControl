@@ -66,7 +66,7 @@ Releases from 1.4 on are notarized by Apple and open straight away.
 
 ### Updates
 
-From 1.4 on, KEFControl can update itself. On its second launch it asks once whether to check automatically (about once a day). When a new version is out, a small dot appears on the menu bar icon and the update waits at the bottom of the menu: read what's new, then **Install** and **Restart Now**. The speaker stays as it is while the app restarts. You can check by hand, or turn automatic checks off, in **Settings → About**.
+From 1.4 on, KEFControl can update itself. On its second launch it asks once whether to check automatically (about once a day). When a new version is out, you get one notification, a small dot appears on the menu bar icon, and the update waits at the bottom of the menu. Click **Install** (in the notification or the menu) and KEFControl updates and restarts by itself in about a second. The speaker stays as it is. You can check by hand, or turn automatic checks off, in **Settings → About**.
 
 Updates use [Sparkle](https://sparkle-project.org). An update is installed only if it is signed with the project's update key and with the same Developer ID as the app you have.
 
