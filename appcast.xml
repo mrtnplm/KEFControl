@@ -8,15 +8,19 @@
     <item>
       <title>KEFControl 1.4.1</title>
       <link>https://github.com/mrtnplm/KEFControl/releases/tag/v1.4.1</link>
-      <pubDate>Sat, 19 Dec 2026 19:24:57 GMT</pubDate>
-      <sparkle:version>202612192024</sparkle:version>
+      <pubDate>Sat, 19 Dec 2026 19:38:02 GMT</pubDate>
+      <sparkle:version>202612192037</sparkle:version>
       <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
+### New
+- **Updates in one click.** Click **Install** and that's it: KEFControl downloads the update, checks it, and restarts by itself in about a second. The speaker isn't touched. Before, you had to click **Restart Now** as well.
+- **A notification when an update is out.** When KEFControl finds a new version on its own, it tells you once in Notification Center, with the main change and an **Install** button right in the notification. Click the notification to open the menu instead. macOS asks once whether KEFControl may send notifications, the first time there's an update. If you say no, the dot on the menu bar icon still shows it.
+
 ### Fixed
 - **Settings no longer jumps around.** Switching tabs used to resize the menu and slide the page sideways, and the tab icons bounced. Now every tab has the same height, so the menu stays still, and the page simply fades to the next tab.
 ]]></description>
-      <enclosure url="https://github.com/mrtnplm/KEFControl/releases/download/v1.4.1/KEFControl-1.4.1.dmg" length="3694695" type="application/octet-stream" sparkle:edSignature="CQpVtiWN20SfvA0UXNM5wl9SEz4UflAvfhUbSxiiZJ7aGmzsVJZ13ygUCurwWPfairUiNTvJ1K1GkIMDSizADA=="/>
+      <enclosure url="https://github.com/mrtnplm/KEFControl/releases/download/v1.4.1/KEFControl-1.4.1.dmg" length="3714152" type="application/octet-stream" sparkle:edSignature="5IZNyByG2/JpsTEKo6JLdbRBm13t4pJezmze8B9kLmLicLsLTjLohUDgMp+uANpz2QmEx7wSJ5i52vYe0DiFCQ=="/>
     </item>
     <item>
       <title>KEFControl 1.4</title>
