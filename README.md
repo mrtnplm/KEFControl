@@ -23,7 +23,8 @@
 
 - **Follows your Mac.** When you unlock or wake the Mac, the speaker turns on, switches to USB and becomes the sound output. When you lock it or it sleeps, the speaker goes to standby.
 - **No crackle after silence.** Many USB DACs lose their lock when nothing plays and pop when sound starts again. KEFControl sends silence to the speaker while it's on, so the connection stays locked. It can also hold the stream at 48 kHz / 24-bit so apps don't switch it.
-- **Stays on while you use it.** The speaker's own auto-standby turns it off after a while without sound, even with the Mac in use. KEFControl turns it back on. If you switch it off yourself (remote, KEF Connect, the speaker's button or the menu), it stays off until you next unlock.
+- **Stays on while you use it.** The speaker's own auto-standby turns it off after a while without sound, even with the Mac in use. KEFControl turns it back on. If you've stepped away from an unlocked Mac, it lets the speaker rest and turns it on again the moment you're back. If you switch it off yourself (remote, KEF Connect, the speaker's button or the menu), it stays off until you next unlock.
+- **Quick control from the menu bar.** Right-click the icon for power, sources, mute and Quit. Scroll on it to change the volume. Click the speaker symbol next to the volume slider to mute.
 - **Two clear volumes.** The menu's slider is the speaker's own volume right now. It follows changes made anywhere else (remote, KEF Connect) within a second. **Volume at power-on** in Settings (50 by default) is where the speaker starts each time it turns on, so the Mac's volume keys always have room. It shows as a small tick on the menu's slider. Set it all the way left to keep the last volume.
 - **Headset handoff.** Choose headphones as the output and the speaker goes to standby. Switch back and it comes back on.
 - **Only at your desk.** Optionally, it only acts when a chosen display is connected, matched by serial number. Unlocking somewhere else won't power on a speaker you can't hear. Away from the desk the menu bar icon is dimmed and the speaker is left alone. A display that blinks off for a moment doesn't count as leaving.
@@ -33,6 +34,7 @@
 - **Widgets and Control Center.** A desktop widget with status, a power button and the sources, and a power toggle for Control Center or the menu bar (macOS 26).
 - **Shortcuts and Siri.** Turn on, standby, toggle and switch source, for Shortcuts, Siri and Spotlight.
 - **Keyboard shortcut.** Press ⌃⌥⌘K anywhere to turn the speaker on or off.
+- **Light on your Mac.** It follows the speaker's own live updates instead of polling, and goes quiet while the Mac is locked or asleep.
 
 <p align="center">
   <img src="docs/screenshots/tune-treble.png" width="300" alt="Treble slider">
@@ -122,7 +124,7 @@ The settings are in the `com.mrtnplm.kefcontrol` defaults domain, and a log is a
 
 ## Uninstall
 
-Turn off **Open at login** in Settings, quit the app, and move it to the Trash. To remove its settings too, run `defaults delete com.mrtnplm.kefcontrol`.
+Turn off **Open at login** in **Settings → Behaviour**, quit the app (right-click the menu bar icon → **Quit KEFControl**), and move it to the Trash. To remove its settings too, run `defaults delete com.mrtnplm.kefcontrol`.
 
 ---
 
