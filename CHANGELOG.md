@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6 (unreleased)
+## 1.6 (2026-12-19)
 
 The biggest update yet, and all about how KEFControl looks and feels. On macOS Tahoe the menu is now made of Liquid Glass and sits alongside Control Center and the Sound menu. The controls are the system's own, so the keyboard and VoiceOver work everywhere. KEFControl now also explains itself: it tells you what it did and why, sets itself up in one click, and puts the speaker's sound a click away.
 
