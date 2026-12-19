@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<radialGradient id="t" gradientUnits="userSpaceOnUse" cx="512.00" cy="320.62" r="57.66"><stop offset="0" stop-color="#3A55B8"/><stop offset="0.55" stop-color="#1B2A6E"/><stop offset="1" stop-color="#0C1440"/></radialGradient>
+<circle cx="512.00" cy="320.62" r="72.08" fill="#101A45"/>
+<circle cx="512.00" cy="320.62" r="57.66" fill="url(#t)"/>
+<radialGradient id="w" gradientUnits="userSpaceOnUse" cx="512.00" cy="606.45" r="137.20"><stop offset="0" stop-color="#3A55B8"/><stop offset="0.55" stop-color="#1B2A6E"/><stop offset="1" stop-color="#0C1440"/></radialGradient>
+<circle cx="512.00" cy="606.45" r="171.50" fill="#101A45"/>
+<circle cx="512.00" cy="606.45" r="137.20" fill="url(#w)"/>
+</svg>

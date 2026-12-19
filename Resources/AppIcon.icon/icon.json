@@ -1,0 +1,30 @@
+{
+  "fill-specializations" : [
+    { "value" : { "linear-gradient" : [ "srgb:0.29804,0.58039,1.00000,1.00000", "srgb:0.10588,0.18431,0.65882,1.00000" ] } },
+    { "appearance" : "dark", "value" : { "linear-gradient" : [ "srgb:0.17255,0.19216,0.25882,1.00000", "srgb:0.03529,0.03922,0.06275,1.00000" ] } }
+  ],
+  "groups" : [
+    {
+      "name" : "Caps",
+      "layers" : [ { "glass" : true, "image-name" : "caps.svg", "name" : "caps" } ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "specular" : true,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "name" : "Drivers",
+      "layers" : [ { "glass" : false, "image-name" : "drivers.svg", "name" : "drivers" } ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "name" : "Cabinet",
+      "layers" : [ { "glass" : true, "image-name" : "cabinet.svg", "name" : "cabinet" } ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.6 },
+      "specular" : true,
+      "translucency" : { "enabled" : true, "value" : 0.2 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}

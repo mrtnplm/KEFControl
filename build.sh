@@ -18,10 +18,10 @@ VERSION="${VERSION:-1.0}"
 APP=build/KEFControl.app
 
 mkdir -p build/gen
-if [[ ! -f Resources/AppIcon.icns ]]; then
-  swiftc -O tools/make-icon.swift -o build/make-icon
-  rm -rf build/AppIcon.iconset && build/make-icon build/AppIcon.iconset
-  iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
+# App icon: a layered Icon Composer bundle (Liquid Glass on 26; actool adds a flat .icns for 15).
+if [[ ! -f Resources/AppIcon.icon/icon.json ]]; then
+  swiftc -O tools/make-liquid-icon.swift -o build/make-liquid-icon
+  build/make-liquid-icon "$PWD/Resources/AppIcon.icon"
 fi
 
 xcodegen generate --quiet > /dev/null
