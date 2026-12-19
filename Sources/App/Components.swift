@@ -15,14 +15,20 @@ enum Haptics {
   static func done() { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
 }
 
-/// Buttons sink a little when pressed.
+/// Buttons sink a touch when pressed: short and critically damped, no bounce (none with Reduce Motion).
 struct PressScale: ButtonStyle {
-  var scale: CGFloat = 0.94
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .contentShape(Rectangle())   // the whole label is clickable, not just its drawn pixels
-      .scaleEffect(configuration.isPressed ? scale : 1)
-      .animation(.spring(response: 0.22, dampingFraction: 0.6), value: configuration.isPressed)
+  var scale: CGFloat = 0.97
+  func makeBody(configuration: Configuration) -> some View { Pressed(configuration: configuration, scale: scale) }
+  private struct Pressed: View {
+    let configuration: Configuration, scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+      configuration.label
+        .contentShape(Rectangle())   // the whole label is clickable, not just its drawn pixels
+        .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
+        .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
+        .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+    }
   }
 }
 
@@ -49,9 +55,7 @@ struct Toast: View {
       .font(.system(size: 11.5, weight: .medium))
       .symbolRenderingMode(.multicolor)
       .padding(.horizontal, 12).padding(.vertical, 7)
-      .background(Capsule().fill(.regularMaterial))
-      .overlay(Capsule().strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
-      .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+      .floatingGlass(Capsule())
   }
 }
 
@@ -59,9 +63,10 @@ struct Toast: View {
 struct StatusDot: View {
   let color: Color
   var pulsing = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     ZStack {
-      if pulsing {
+      if pulsing && !reduceMotion {
         Circle().fill(color.opacity(0.35)).frame(width: 7, height: 7)
           .phaseAnimator([false, true]) { v, big in v.scaleEffect(big ? 2.2 : 1).opacity(big ? 0 : 1) }
             animation: { _ in .easeOut(duration: 1.0) }
@@ -70,6 +75,7 @@ struct StatusDot: View {
     }
     .frame(width: 10, height: 10)
     .animation(.easeInOut(duration: 0.25), value: color)
+    .accessibilityHidden(true)   // the text next to it says the same
   }
 }
 
@@ -82,7 +88,7 @@ struct IconTile: View {
       .fill(color.gradient)
       .frame(width: size, height: size)
       .overlay(Image(systemName: symbol).font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white)
-        .contentTransition(.symbolEffect(.replace)))
+        .contentTransition(.symbolEffect(.replace.magic(fallback: .downUp))))
       .animation(.snappy, value: symbol)
   }
 }
@@ -97,8 +103,7 @@ struct Card<Content: View>: View {
     }
     .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(groupFill))
-    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
+    .cardBackground()
   }
 }
 
@@ -153,7 +158,7 @@ struct PickerRow<P: View>: View {
 struct MiniSwitch: View {
   @Binding var isOn: Bool
   var body: some View {
-    Toggle("", isOn: Binding(get: { isOn }, set: { v in withAnimation(.snappy) { isOn = v }; Haptics.tick() }))
+    Toggle("", isOn: Binding(get: { isOn }, set: { v in withAnimation(.snappy) { isOn = v } }))
       .toggleStyle(.switch).labelsHidden().controlSize(.mini)
   }
 }
@@ -166,9 +171,10 @@ struct FadeIn: ViewModifier {
   }
 }
 
-// MARK: settings view
-/// Volume slider (the menu's live volume, and Settings' volume at power-on): filled track, thumb that
-/// grows under the finger, haptic ticks every 10. For the power-on volume, 0 = "Keep last".
+// MARK: sliders
+/// Volume slider (the menu's live volume, and Settings' volume at power-on). On macOS 26 the system slider
+/// (glass thumb, arrow keys, focus ring, VoiceOver) with a tick at the power-on volume; before that, our
+/// own track. Both: haptic ticks every 10 and at the power-on tick, which is a soft detent while dragging.
 struct LevelSlider: View {
   @Binding var value: Int
   let max: Int
@@ -178,37 +184,60 @@ struct LevelSlider: View {
   var marker: Int? = nil
   /// What VoiceOver calls it.
   var label = "Volume"
+  /// What VoiceOver says at 0, when 0 means something else (Settings: "Keep last").
+  var zeroText: String? = nil
   var onChange: (Int) -> Void
   @State private var hover = false
   @State private var dragging = false
 
-  /// VoiceOver reads the value and can adjust it (swipe up/down), like a system slider.
   var body: some View {
-    track
-      .accessibilityElement()
-      .accessibilityLabel(label)
-      .accessibilityValue(value == 0 && marker == nil && label != "Volume" ? "Keep last" : "\(value)")
-      .accessibilityHint(help)
-      .accessibilityAdjustableAction { dir in
-        let v = Swift.max(0, Swift.min(max, value + (dir == .increment ? 1 : dir == .decrement ? -1 : 0)))
-        guard v != value else { return }
-        value = v; onChange(v)
-      }
+    Group {
+      if #available(macOS 26, *) { system } else { custom }
+    }
+    .help(help)
   }
 
-  private var track: some View {
+  /// Every change goes through here: clamp, detent at the tick while dragging, haptics, report.
+  private func set(_ raw: Int) {
+    var v = Swift.max(0, Swift.min(max, raw))
+    if dragging, let m = marker, m > 0, abs(v - m) == 1 { v = m }   // soft detent
+    guard v != value else { return }
+    if v / 10 != value / 10 || v == 0 || v == max || v == marker { Haptics.tick() }
+    value = v
+    onChange(v)
+  }
+
+  private var spoken: String { value == 0 && zeroText != nil ? zeroText! : "\(value)" }
+
+  @available(macOS 26, *)
+  private var system: some View {
+    // No `step:` (that draws a dot for every one of the 70 steps); whole numbers come from set().
+    Slider(value: Binding(get: { Double(value) }, set: { set(Int($0.rounded())) }),
+           in: 0...Double(Swift.max(max, 1)),
+           label: { Text(label) },
+           ticks: { if let m = marker, m > 0 { SliderTick(Double(m)) } },
+           onEditingChanged: { editing in dragging = editing; if !editing { onChange(value) } })
+      .labelsHidden()
+      .controlSize(.small)
+      .tint(tint)
+      .accessibilityValue(spoken)
+  }
+
+  /// macOS 15: our own track. The thumb stays under the pointer: its centre runs from thumb/2 to w - thumb/2.
+  private var custom: some View {
     GeometryReader { geo in
       let w = geo.size.width, f = Swift.min(Swift.max(CGFloat(value) / CGFloat(Swift.max(max, 1)), 0), 1)
-      let thumb: CGFloat = dragging ? 18 : (hover ? 16 : 14)
+      let base: CGFloat = 14, thumb: CGFloat = dragging ? 18 : (hover ? 16 : base)
       ZStack(alignment: .leading) {
         Capsule().fill(Color.primary.opacity(0.08)).frame(height: dragging ? 8 : 6)
-        Capsule().fill(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .leading, endPoint: .trailing))
-          .frame(width: Swift.max(f * w, dragging ? 8 : 6), height: dragging ? 8 : 6)
+        Capsule().fill(tint)
+          .frame(width: Swift.max(f * (w - thumb) + thumb / 2, dragging ? 8 : 6), height: dragging ? 8 : 6)
           .opacity(value == 0 ? 0 : 1)
         if let marker, marker > 0 {
+          // Placed against the resting thumb size, so it doesn't shift when the thumb grows.
           let mf = Swift.min(CGFloat(marker) / CGFloat(Swift.max(max, 1)), 1)
           Capsule().fill(Color.primary.opacity(0.35)).frame(width: 2, height: 10)
-            .offset(x: mf * (w - thumb) + thumb / 2 - 1)
+            .offset(x: mf * (w - base) + base / 2 - 1)
         }
         Circle().fill(.white)
           .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
@@ -220,25 +249,22 @@ struct LevelSlider: View {
       .contentShape(Rectangle())
       .gesture(DragGesture(minimumDistance: 0)
         .onChanged { g in
-          if !dragging { withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) { dragging = true } }
-          let v = Int((Swift.min(Swift.max(g.location.x / w, 0), 1) * CGFloat(max)).rounded())
-          if v != value {
-            if v / 10 != value / 10 || v == 0 || v == max { Haptics.tick() }
-            value = v
-            onChange(v)
-          }
+          if !dragging { withAnimation(.snappy(duration: 0.2)) { dragging = true } }
+          let x = (g.location.x - thumb / 2) / Swift.max(w - thumb, 1)
+          set(Int((Swift.min(Swift.max(x, 0), 1) * CGFloat(max)).rounded()))
         }
-        .onEnded { _ in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { dragging = false }; onChange(value) })
+        .onEnded { _ in withAnimation(.snappy(duration: 0.25)) { dragging = false }; onChange(value) })
       .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
-      .animation(.spring(response: 0.2, dampingFraction: 0.8), value: dragging)
     }
     .frame(height: 20)
-    .help(help)
+    .accessibilityElement()
+    .accessibilityLabel(label)
+    .accessibilityValue(spoken)
+    .accessibilityAdjustableAction { dir in set(value + (dir == .increment ? 1 : dir == .decrement ? -1 : 0)) }
   }
 }
 
 // MARK: settings building blocks (System Settings style: grouped rows, value menus on the right)
-let groupFill = Color(nsColor: .controlBackgroundColor)
 
 /// A titled group of rows with hairline dividers between them.
 struct SettingsGroup<Content: View>: View {
@@ -250,13 +276,12 @@ struct SettingsGroup<Content: View>: View {
       VStack(spacing: 0) {
         Group(subviews: content) { rows in
           ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-            if i > 0 { Divider().padding(.leading, 40) }
+            if i > 0 { Divider().padding(.leading, 40).padding(.trailing, 10) }
             row
           }
         }
       }
-      .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(groupFill))
-      .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
+      .cardBackground()
     }
   }
 }

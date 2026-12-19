@@ -11,6 +11,8 @@ import WidgetKit
 struct SettingsView: View {
   @ObservedObject var model: SpeakerModel
   @ObservedObject var discovery: Discovery
+  /// Preview renders show a tab without touching the saved one.
+  var previewTab: SettingsTab? = nil
   let back: () -> Void
 
   @AppStorage("speakerHost", store: prefs) var speakerHost = ""
@@ -35,10 +37,10 @@ struct SettingsView: View {
   @State private var speakerOK: Bool?
   @State private var confirmReset = false
   @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+  @State private var copied = false
   @AppStorage("settingsTab", store: prefs) private var tabPref = SettingsTab.speaker.rawValue
-  @Namespace private var tabNS
   @ObservedObject private var updates = Updates.shared.model
-  private var tab: SettingsTab { SettingsTab(rawValue: tabPref) ?? .speaker }
+  private var tab: SettingsTab { previewTab ?? SettingsTab(rawValue: tabPref) ?? .speaker }
 
   func saved(_ text: String) {
     toastID += 1
@@ -60,11 +62,12 @@ struct SettingsView: View {
       tabBar
       // All three panes are laid out on top of each other, and only the chosen one is shown. The page is
       // always as tall as the tallest pane, so the popover never resizes or jumps when you switch tabs;
-      // the panes just cross-fade in place.
+      // the panes just cross-fade in place. A waiting update card is the exception: it's only laid out
+      // while About is showing, so it doesn't make every tab taller.
       ZStack(alignment: .top) {
         pane(.speaker) { VStack(spacing: 12) { speakerGroup; soundGroup } }
         pane(.behaviour) { VStack(spacing: 12) { powerGroup; handoffGroup } }
-        pane(.about) { VStack(spacing: 12) { UpdatesSettings(m: updates); helpGroup } }
+        pane(.about) { VStack(spacing: 12) { UpdatesSettings(m: updates, showsCard: tab == .about); helpGroup } }
       }
     }
     .overlay(alignment: .bottom) {
@@ -125,12 +128,13 @@ struct SettingsView: View {
           ValueMenu(options: speakerOptions, selection: speakerHost, maxWidth: 140,
                     short: { $0.components(separatedBy: " · ").first ?? $0 }) { chooseSpeaker($0) }
           Button { discovery.scan(); checkSpeaker() } label: {
-            Image(systemName: "arrow.clockwise").font(.system(size: 10, weight: .semibold))
-              .symbolEffect(.rotate, options: .repeat(.continuous), isActive: discovery.searching)
-              .foregroundStyle(.secondary).frame(width: 20, height: 20).hoverBackground(radius: 5)
+            Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
+              .symbolEffect(.rotate, options: .repeat(.continuous), isActive: discovery.searching && tab == .speaker)
+              .foregroundStyle(.secondary).frame(width: 24, height: 24).hoverBackground(radius: 6)
           }
           .buttonStyle(PressScale()).disabled(discovery.searching)
           .help(discovery.searching ? "Searching the network…" : "Search the network again")
+          .accessibilityLabel("Search the network again")
         }
       }
       SRow(symbol: "cable.connector", color: .cyan, title: "Audio device", subtitle: deviceSubtitle.0, dot: deviceSubtitle.1) {
@@ -261,9 +265,8 @@ struct SettingsView: View {
   func setHandoff(_ l: [String]) {
     handoffList = l
     prefs.set(l, forKey: "handoffDevices")
-    Haptics.tick()
     log("settings: handoff devices \(l.isEmpty ? "any" : l.joined(separator: ", "))")
-    saved(l.isEmpty ? "Any headset counts" : "\(l.count) device\(l.count == 1 ? "" : "s") chosen")
+    saved(l.isEmpty ? "Any headset counts" : String(AttributedString(localized: "^[\(l.count) device](inflect: true) chosen").characters))
   }
 
   // MARK: Behaviour
@@ -279,46 +282,32 @@ struct SettingsView: View {
 
   // MARK: tabs
   /// Three panes, like System Settings: what the speaker is, when it acts, and the app itself.
+  /// The system segmented control (keyboard, VoiceOver and the Liquid Glass look for free); ⌘1–3 switch too.
   var tabBar: some View {
-    HStack(spacing: 4) {
+    Picker("Settings section", selection: Binding(get: { tab }, set: { t in withAnimation(.easeInOut(duration: 0.18)) { tabPref = t.rawValue } })) {
       ForEach(SettingsTab.allCases, id: \.self) { t in
-        let selected = t == tab
-        Button {
-          guard t != tab else { return }
-          Haptics.tick()
-          withAnimation(.easeInOut(duration: 0.18)) { tabPref = t.rawValue }
-        } label: {
-          HStack(spacing: 5) {
-            Image(systemName: t.symbol).font(.system(size: 11, weight: .medium))
-            Text(t.title).font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-          }
-          .foregroundStyle(selected ? Color.white : .primary)
-          .frame(maxWidth: .infinity, minHeight: 26)
-          .overlay(alignment: .topTrailing) {
-            // An update (or the one-time question) waits on the About pane.
-            if t == .about && updates.needsAttention && !selected {
-              Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: -10, y: 4)
-                .transition(.scale.combined(with: .opacity))
-            }
-          }
-          .background {
-            if selected {
-              RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor.gradient)
-                .matchedGeometryEffect(id: "tab", in: tabNS)
-                .shadow(color: Color.accentColor.opacity(0.3), radius: 3, y: 1)
-            }
-          }
-          .hoverBackground(enabled: !selected)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(PressScale())
-        .keyboardShortcut(t.key, modifiers: .command)
-        .help("\(t.title) (⌘\(t.index + 1))")
+        Label(t.title, systemImage: t.symbol).tag(t)
       }
     }
-    .padding(3)
-    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(groupFill))
-    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
+    .pickerStyle(.segmented)
+    .labelsHidden()
+    .frame(maxWidth: .infinity)
+    .overlay(alignment: .topTrailing) {
+      // An update (or the one-time question) waits on the About pane, the last segment.
+      if updates.needsAttention && tab != .about {
+        Circle().fill(Color.accentColor).frame(width: 7, height: 7).offset(x: -3, y: -2)
+          .transition(.scale.combined(with: .opacity))
+          .accessibilityLabel("Update waiting in About")
+      }
+    }
+    .background {
+      ForEach(SettingsTab.allCases, id: \.self) { t in
+        Button("") { withAnimation(.easeInOut(duration: 0.18)) { tabPref = t.rawValue } }
+          .keyboardShortcut(t.key, modifiers: .command)
+      }
+      .opacity(0).accessibilityHidden(true)
+    }
+    .help("Speaker ⌘1 · Behaviour ⌘2 · About ⌘3")
     .animation(.snappy, value: updates.needsAttention)
   }
 
@@ -363,11 +352,20 @@ struct SettingsView: View {
   var helpGroup: some View {
     SettingsGroup(title: "Help") {
       SRow(symbol: "stethoscope", color: .teal, title: "Copy diagnostics", subtitle: "Names and addresses removed") {
-        Button("Copy") {
+        // The answer shows on the button you just clicked: "Copied ✓" for a moment.
+        Button {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(diagnostics(speakerName: model.name), forType: .string)
-          Haptics.done(); saved("Diagnostics copied")
-        }.controlSize(.small).fixedSize()
+          Haptics.done()
+          withAnimation(.snappy) { copied = true }
+          Task { try? await Task.sleep(nanoseconds: 1_600_000_000); withAnimation(.snappy) { copied = false } }
+        } label: {
+          HStack(spacing: 4) {
+            if copied { Image(systemName: "checkmark").symbolAppear() }
+            Text(copied ? "Copied" : "Copy").contentTransition(.opacity)
+          }
+        }
+        .controlSize(.small).fixedSize()
       }
       SRow(symbol: "doc.text.magnifyingglass", color: .gray, title: "Log", subtitle: "What KEFControl did, and why") {
         Button("Open") { NSWorkspace.shared.open(logURL) }.controlSize(.small)
@@ -397,6 +395,7 @@ struct SettingsView: View {
           Text("Volume at power-on").font(.system(size: 12.5))
           Spacer()
           Text(startVolumePref == 0 ? "Keep last" : "\(startVolumePref)")
+            .accessibilityHidden(true)
             .font(.system(size: 12, weight: .semibold).monospacedDigit())
             .contentTransition(.numericText(value: Double(startVolumePref)))
             .animation(.snappy(duration: 0.15), value: startVolumePref)
@@ -404,7 +403,7 @@ struct SettingsView: View {
         // Only the starting point: dragging here doesn't change what you hear (that's the menu's slider).
         LevelSlider(value: $startVolumePref, max: Int(model.maxVolume),
                     help: "The speaker starts at this volume each time it turns on. All the way left keeps the volume it had.",
-                    label: "Volume at power-on") { _ in }
+                    label: "Volume at power-on", zeroText: "Keep last") { _ in }
         Text(startVolumePref == 0 ? "Keeps the volume it had last time" : "Where it starts each time it turns on")
           .font(.system(size: 10.5)).foregroundStyle(.secondary)
           .contentTransition(.opacity).animation(.snappy, value: startVolumePref == 0)

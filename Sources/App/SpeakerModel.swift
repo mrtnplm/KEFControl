@@ -40,10 +40,24 @@ final class SpeakerModel: ObservableObject {
   private var tuneGeneration = 0                   // bumped by every edit, so an in-flight read can't undo it
   private var refreshSeq = 0                       // newest refresh wins; late replies are dropped
   @Published var streaming = false
-  @Published var handedOff = false
+  @Published var handedOff = false { didSet { if handedOff && !oldValue { handedOffAt = Date() } } }
+  var handedOffAt = Date.distantPast
   @Published var handoffTarget = ""
   @Published var pending: Pending?          // an action in flight, shown until the speaker confirms it
   @Published var pendingSource: String?     // optimistic source selection
+  /// A short message in the header after something didn't work ("Couldn't switch to TV"), cleared after a few seconds.
+  @Published var notice: String?
+  /// Per source: how often a switch to it failed (its icon shakes) or was confirmed (one bounce). Counters per
+  /// source, so a symbol effect fires on that icon only.
+  @Published var sourceFailures: [String: Int] = [:]
+  @Published var sourceConfirmations: [String: Int] = [:]
+  private var noticeID = 0
+  func flash(_ text: String) {
+    noticeID &+= 1
+    let id = noticeID
+    withAnimation(.snappy) { notice = text }
+    Task { try? await Task.sleep(nanoseconds: 2_500_000_000); if id == noticeID { withAnimation(.snappy) { notice = nil } } }
+  }
   var staticLoaded = false
 
   enum Pending: Equatable { case waking, sleeping }
@@ -76,7 +90,6 @@ final class SpeakerModel: ObservableObject {
     guard isOn, !away else { return }
     withAnimation(.snappy(duration: 0.2)) { muted = m }
     muteEditedAt = Date()
-    Haptics.tick()
     Task { _ = await KEF.set("settings:/mediaPlayer/mute", "bool_", m) }
   }
 
@@ -210,7 +223,7 @@ final class SpeakerModel: ObservableObject {
       try? await Task.sleep(nanoseconds: 300_000_000)
       guard !Task.isCancelled else { return }
       guard let current = await KEF.get("kef:eqProfile/v2", at: speaker) as? [String: Any], !Task.isCancelled else {
-        if !Task.isCancelled { tuneTask = nil; NSSound.beep(); await loadTune() }
+        if !Task.isCancelled { tuneTask = nil; flash("Couldn't save the tuning"); await loadTune() }
         return
       }
       var p = current
@@ -221,8 +234,7 @@ final class SpeakerModel: ObservableObject {
       guard !Task.isCancelled else { return }
       if ok {
         log("tuning: desk \(t.deskMode ? "\(t.desk) dB" : "off"), wall \(t.wallMode ? "\(t.wall) dB" : "off"), bass \(t.bass), treble \(t.treble) dB")
-        Haptics.done()
-      } else { NSSound.beep() }
+      } else { flash("Couldn't save the tuning") }
       tuneTask = nil
       await loadTune()   // confirm (or revert) from what the speaker actually has
     }
@@ -239,7 +251,7 @@ final class SpeakerModel: ObservableObject {
       for _ in 0..<14 {
         try? await Task.sleep(nanoseconds: 700_000_000)
         await refresh()
-        if isOn == on { Haptics.done(); break }
+        if isOn == on { break }
       }
       withAnimation(.snappy) { pending = nil }
       menuBar?.publishStatus()
@@ -249,12 +261,18 @@ final class SpeakerModel: ObservableObject {
   func setSource(_ id: String) {
     guard id != source, pendingSource == nil else { return }
     withAnimation(.snappy(duration: 0.3)) { pendingSource = id }
-    Haptics.tick()
     Task {
       let ok = await KEF.set("settings:/kef/play/physicalSource", "kefPhysicalSource", id)
       if ok { for _ in 0..<6 { await refresh(); if source == id { break }; try? await Task.sleep(nanoseconds: 500_000_000) } }
-      else { NSSound.beep() }
       withAnimation(.snappy(duration: 0.3)) { pendingSource = nil }
+      if source == id {
+        sourceConfirmations[id, default: 0] &+= 1
+      } else {
+        // The highlight slides back; say why, where you're already looking.
+        sourceFailures[id, default: 0] &+= 1
+        flash("Couldn't switch to \(sources.first { $0.id == id }?.label ?? id)")
+        NSSound.beep()
+      }
     }
   }
   var shownSource: String { pendingSource ?? source }

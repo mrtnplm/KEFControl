@@ -196,7 +196,6 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotifica
   func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
     choiceReply = reply
     set(.ready)
-    ui { _ in Haptics.done() }
     log("update downloaded and verified")
     // You already said Install: no second click. A short beat so "Restarting…" can be read, then restart
     // (about a second; the speaker isn't touched). The test mode does the same.

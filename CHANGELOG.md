@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.6 (unreleased)
+
+KEFControl now looks and feels like it belongs on macOS Tahoe. The menu is one sheet of Liquid Glass, the controls are the system's own, and every small moment (power, a source switch, mute, an update) answers in place.
+
+### New
+- **Liquid Glass.** On macOS 26 the menu is the system's glass, with the controls sitting right on it, like Control Center and the Sound menu. The power button is a glass button, and the volume bar that appears when you scroll on the menu bar icon is glass too. With **Reduce Transparency** on, and on macOS 15, the menu stays solid as before.
+- **The system's own sliders and switches.** The volume, volume at power-on and tuning sliders are now standard macOS sliders, with a tick where the speaker starts at power-on and the treble filling from 0 dB. You can use the arrow keys and VoiceOver, and they show a focus ring. Bass and the Settings tabs use the system's segmented control.
+- **Keys in the menu:** ↑ and ↓ change the volume, **M** mutes. You can also **scroll over the volume slider**, the same as on the menu bar icon.
+- **A source that doesn't switch says so.** The highlight slides back, the icon shakes, and the header says "Couldn't switch to TV" for a moment. The same goes for a tuning change the speaker didn't take. A switch that works gives the new icon one small bounce once the speaker confirms it.
+- **Reset for treble.** A Reset button appears next to the value when treble isn't at 0 dB. This replaces the hidden double-click.
+- **Right-click menu** with symbols and section headers, like the system menus on macOS 26.
+
+### Improved
+- **Calmer motion.** Buttons no longer grow or spin under the pointer, presses no longer bounce, and panels fade in softly instead of sliding. **Reduce Motion** turns the remaining movement into plain fades.
+- **One power button at a time.** In standby only the big **Use speaker** button shows.
+- **Standby is gray, not orange.** Orange now means something needs a look, and red means the speaker can't be reached.
+- **Feedback where you're looking.** **Copy diagnostics** turns into "Copied ✓". Mute bounces its symbol and grays the volume bar instead of fading it. "Connecting…" has a living ellipsis. The check marks for "Ready" and "Up to date" now actually animate (they never did).
+- **Haptics come at the click,** not when the speaker answers seconds later, and not for the widget, Shortcuts or the hotkey.
+- **Easier to read.** No text smaller than 10 pt, informative text is no longer faint, and the release notes no longer fade out their last line.
+- **Increase Contrast** gives the cards a proper edge.
+- **Settings:** a waiting update no longer makes every tab taller, and the refresh button is easier to hit.
+- **Widget:** follows the tinted and clear desktop looks. It uses your accent colour, has larger text, and shows "Open KEFControl" instead of dead buttons when the app isn't running.
+- **The menu bar icon** dims only when you're away from the desk, not in standby (the outline already shows that).
+- **VoiceOver** says which source and which tuning tile are selected, and labels the refresh and stop-download buttons.
+
+### Fixed
+- **The volume thumb now stays under the pointer** (macOS 15). It drifted up to half its width toward the ends, and the power-on tick moved a pixel when you touched the slider.
+
 ## 1.5 (2026-12-19)
 
 This release makes KEFControl quicker to reach and lighter to run. The speaker is a click, a right-click or a scroll away, and the app now knows when you're actually at your Mac.

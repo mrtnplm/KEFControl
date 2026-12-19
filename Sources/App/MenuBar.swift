@@ -12,8 +12,9 @@ var menuBar: MenuBar?
 let showNotification = Notification.Name("com.mrtnplm.kefcontrol.show")
 
 // MARK: status item
-/// Painted under the popover's own frame (which clips it to the rounded shape and arrow), so frame,
-/// arrow and content are one solid surface instead of see-through chrome around a solid box.
+/// macOS 15 (and Reduce Transparency): painted under the popover's own frame (which clips it to the rounded
+/// shape and arrow), so frame, arrow and content are one solid surface instead of see-through chrome around a
+/// solid box. macOS 26: not used; the popover's own Liquid Glass is the surface.
 final class PopoverBackgroundView: NSView {
   override func draw(_ dirtyRect: NSRect) {
     NSColor.windowBackgroundColor.setFill()
@@ -213,7 +214,8 @@ final class MenuBar: NSObject, NSPopoverDelegate {
       item.button?.image = img
     }
     item.button?.setAccessibilityLabel(attention ? "KEF speaker, update available" : "KEF speaker")
-    item.button?.appearsDisabled = model.away || !model.isOn
+    // Standby already shows as the outline symbol; dimmed means "not for here" (away from the desk) only.
+    item.button?.appearsDisabled = model.away
     item.button?.toolTip = model.away ? "KEFControl · away from the desk" : nil
   }
 
@@ -228,35 +230,35 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     if popover.isShown { popover.performClose(nil) }
     let m = NSMenu()
     m.autoenablesItems = false
-    func add(_ title: String, _ key: String = "", on: Bool = false, enabled: Bool = true, _ action: @escaping () -> Void) {
+    func add(_ title: String, _ key: String = "", symbol: String? = nil, on: Bool = false, enabled: Bool = true, _ action: @escaping () -> Void) {
       let i = NSMenuItem(title: title, action: #selector(MenuAction.run), keyEquivalent: key)
       let a = MenuAction(action); i.target = a; i.representedObject = a
       i.state = on ? .on : .off; i.isEnabled = enabled
+      if let symbol { i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
       m.addItem(i)
     }
-    let header = NSMenuItem(title: model.name, action: nil, keyEquivalent: "")
-    header.isEnabled = false
-    m.addItem(header)
+    m.addItem(.sectionHeader(title: model.name))
     let canSwitch = !model.away && model.reachable && !model.busy
     if model.away {
-      add("Away from the desk", enabled: false) {}
+      add("Away from the desk", symbol: "figure.walk", enabled: false) {}
     } else {
-      add(model.isOn ? "Turn Off" : "Turn On", enabled: canSwitch) { [weak self] in guard let self else { return }; self.perform(self.model.isOn ? .off : .on) }
+      add(model.isOn ? "Turn Off" : "Turn On", symbol: "power", enabled: canSwitch) { [weak self] in guard let self else { return }; self.perform(self.model.isOn ? .off : .on) }
       if model.isOn {
-        m.addItem(.separator())
-        for (cmd, title) in [(KEFCommand.usb, "USB"), (.wifi, "Wi-Fi"), (.bluetooth, "Bluetooth"), (.tv, "TV"), (.optic, "Optical")] {
-          add(title, on: model.source == cmd.rawValue, enabled: canSwitch) { [weak self] in self?.perform(cmd) }
+        m.addItem(.sectionHeader(title: "Source"))
+        for s in sources {
+          guard let cmd = KEFCommand(rawValue: s.id) else { continue }
+          add(s.label, symbol: s.icon, on: model.source == s.id, enabled: canSwitch) { [weak self] in self?.perform(cmd) }
         }
         m.addItem(.separator())
-        add("Mute", on: model.muted, enabled: canSwitch) { [weak self] in self?.model.setMuted(!(self?.model.muted ?? false)) }
+        add("Mute", symbol: model.muted ? "speaker.slash" : "speaker.wave.2", on: model.muted, enabled: canSwitch) { [weak self] in self?.model.setMuted(!(self?.model.muted ?? false)) }
       }
     }
     m.addItem(.separator())
-    add("Settings…", ",") { [weak self] in
+    add("Settings…", ",", symbol: "gearshape") { [weak self] in
       self?.showPopover()
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { NotificationCenter.default.post(name: .kefShowSettings, object: nil) }
     }
-    add("Quit KEFControl", "q") { quitApp() }
+    add("Quit KEFControl", "q", symbol: "xmark.rectangle") { quitApp() }
     guard let b = item.button else { return }
     m.popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.maxY + 4), in: b)
   }
@@ -291,11 +293,15 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     popover.contentViewController?.view.layoutSubtreeIfNeeded()
     NSApp.activate()   // so the first click inside the popover acts instead of just focusing it
     popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
-    if let frame = popover.contentViewController?.view.window?.contentView?.superview,
-       !frame.subviews.contains(where: { $0 is PopoverBackgroundView }) {
-      let bg = PopoverBackgroundView(frame: frame.bounds)
-      bg.autoresizingMask = [.width, .height]
-      frame.addSubview(bg, positioned: .below, relativeTo: nil)
+    if let frame = popover.contentViewController?.view.window?.contentView?.superview {
+      let existing = frame.subviews.filter { $0 is PopoverBackgroundView }
+      if glassUI {
+        existing.forEach { $0.removeFromSuperview() }   // Reduce Transparency may have been turned off since
+      } else if existing.isEmpty {
+        let bg = PopoverBackgroundView(frame: frame.bounds)
+        bg.autoresizingMask = [.width, .height]
+        frame.addSubview(bg, positioned: .below, relativeTo: nil)
+      }
     }
     if !model.away { Task { await model.refresh() } }
     popover.contentViewController?.view.window?.makeKey()
@@ -363,7 +369,8 @@ final class VolumeHUD {
     if panel == nil {
       let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 132, height: 34), styleMask: [.borderless, .nonactivatingPanel],
                       backing: .buffered, defer: false)
-      p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
+      p.isOpaque = false; p.backgroundColor = .clear
+      p.hasShadow = !glassUI   // glass draws its own edge and shadow
       p.level = .popUpMenu; p.ignoresMouseEvents = true
       p.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
       let h = NSHostingView(rootView: view); h.frame = p.contentView!.bounds; h.autoresizingMask = [.width, .height]
@@ -406,8 +413,7 @@ struct VolumeHUDView: View {
     }
     .padding(.horizontal, 10)
     .frame(width: 132, height: 34)
-    .background(.regularMaterial, in: Capsule())
-    .overlay(Capsule().strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
+    .floatingGlass(Capsule())
     .animation(.snappy(duration: 0.15), value: value)
   }
 }
