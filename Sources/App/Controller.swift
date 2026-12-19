@@ -365,7 +365,9 @@ final class Discovery: NSObject, ObservableObject, NetServiceBrowserDelegate, Ne
     outputs = Discovery.listOutputs()
     displays = NSScreen.screens.compactMap { s in
       guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
-      return DisplayInfo(key: displayKey(CGDirectDisplayID(n.uint32Value)), name: s.localizedName)
+      // README screenshots must not show the real monitor (-previewDisplay "Studio Display").
+      let name = previewMode ? (prefs.string(forKey: "previewDisplay") ?? s.localizedName) : s.localizedName
+      return DisplayInfo(key: displayKey(CGDirectDisplayID(n.uint32Value)), name: name)
     }
     browser?.stop(); pending = []; speakers = []; searching = true
     let b = NetServiceBrowser(); b.delegate = self; browser = b
@@ -714,6 +716,7 @@ struct PowerButton: View {
 struct MainView: View {
   @ObservedObject var model: SpeakerModel
   @AppStorage("startVolume", store: prefs) var startVolume = 50   // the tick on the volume slider
+  @ObservedObject var updates = Updates.shared.model
   let openSettings: () -> Void
   @Namespace private var sourceNS
   @State private var gearSpin = 0
@@ -761,8 +764,14 @@ struct MainView: View {
       }
       }
       footer
+      // The very last thing, under the footer: an update never moves what your hand reaches for
+      // (the icon's dot says it's here).
+      if UpdateCard.shows(updates.phase) {
+        UpdateCard(m: updates).transition(.move(edge: .bottom).combined(with: .opacity))
+      }
     }
     .animation(.snappy(duration: 0.3), value: model.away)
+    .animation(.snappy(duration: 0.35), value: updates.phase)
     .animation(.snappy(duration: 0.3), value: model.isOn)
     .animation(.snappy(duration: 0.3), value: model.reachable)
     .animation(.snappy(duration: 0.3), value: model.handedOff)
@@ -808,8 +817,10 @@ struct MainView: View {
   /// The speaker's own volume, live (events) and set as you drag.
   var volumeRow: some View {
     HStack(spacing: 10) {
-      Image(systemName: model.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-        .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 18)
+      // The waves fill with the level, like Control Center's sound slider.
+      Image(systemName: model.volume == 0 ? "speaker.slash.fill" : "speaker.wave.3.fill",
+            variableValue: Double(model.volume) / Double(max(Int(model.maxVolume), 1)))
+        .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 20, alignment: .leading)
         .contentTransition(.symbolEffect(.replace))
       LevelSlider(value: Binding(get: { model.volume }, set: { _ in }), max: Int(model.maxVolume), tint: .accentColor,
                   help: startVolume > 0
@@ -1356,6 +1367,11 @@ struct SettingsView: View {
   @State private var speakerOK: Bool?
   @State private var confirmReset = false
   @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+  @AppStorage("settingsTab", store: prefs) private var tabPref = SettingsTab.speaker.rawValue
+  @State private var forward = true   // slide direction between tabs
+  @Namespace private var tabNS
+  @ObservedObject private var updates = Updates.shared.model
+  private var tab: SettingsTab { SettingsTab(rawValue: tabPref) ?? .speaker }
 
   func saved(_ text: String) {
     toastID += 1
@@ -1374,11 +1390,19 @@ struct SettingsView: View {
   var body: some View {
     VStack(spacing: 12) {
       header
-      speakerGroup
-      handoffGroup
-      behaviourGroup
-      footer
+      tabBar
+      Group {
+        switch tab {
+        case .speaker: VStack(spacing: 12) { speakerGroup; soundGroup }
+        case .behaviour: VStack(spacing: 12) { powerGroup; handoffGroup }
+        case .about: VStack(spacing: 12) { UpdatesSettings(m: updates); helpGroup }
+        }
+      }
+      .id(tab)
+      .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: forward ? 16 : -16)),
+                              removal: .opacity.combined(with: .offset(x: forward ? -16 : 16))))
     }
+    .animation(.snappy(duration: 0.28), value: tab)
     .overlay(alignment: .bottom) {
       if let toast { Toast(text: toast).padding(.bottom, 30).transition(.move(edge: .bottom).combined(with: .opacity)) }
     }
@@ -1396,18 +1420,6 @@ struct SettingsView: View {
         }
         .buttonStyle(PressScale()).keyboardShortcut(.cancelAction).help("Back (Esc)")
         Spacer()
-        Button {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(diagnostics(speakerName: model.name), forType: .string)
-          Haptics.done(); saved("Diagnostics copied · names and addresses removed")
-        } label: {
-          Image(systemName: "stethoscope").font(.system(size: 12)).frame(width: 26, height: 22).hoverBackground(radius: 6)
-        }
-        .buttonStyle(PressScale()).help("Copy diagnostics for a bug report (settings and the recent log, without names, addresses or serials)")
-        Button { NSWorkspace.shared.open(logURL) } label: {
-          Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).frame(width: 26, height: 22).hoverBackground(radius: 6)
-        }
-        .buttonStyle(PressScale()).help("Open the log")
       }
     }
   }
@@ -1443,7 +1455,7 @@ struct SettingsView: View {
   }
 
   var speakerGroup: some View {
-    SettingsGroup(title: "Speaker") {
+    SettingsGroup(title: "Connection") {
       SRow(symbol: "hifispeaker.fill", color: .blue, title: "Speaker", subtitle: speakerSubtitle.0, dot: speakerSubtitle.1) {
         HStack(spacing: 2) {
           ValueMenu(options: speakerOptions, selection: speakerHost, maxWidth: 140,
@@ -1591,15 +1603,58 @@ struct SettingsView: View {
   }
 
   // MARK: Behaviour
-  var behaviourGroup: some View {
-    SettingsGroup(title: "Behaviour") {
-      if !launchAgentInstalled { loginRow }
-      SRow(symbol: "lock.open.fill", color: .purple, title: "Follow lock and unlock", subtitle: "On at unlock, off at lock and sleep") {
-        MiniSwitch(isOn: $autoPowerPref).onChange(of: autoPowerPref) { saved("Saved"); if autoPowerPref { autoPowerTurnedOn() } }
+  // MARK: tabs
+  /// Three panes, like System Settings: what the speaker is, when it acts, and the app itself.
+  var tabBar: some View {
+    HStack(spacing: 4) {
+      ForEach(SettingsTab.allCases, id: \.self) { t in
+        let selected = t == tab
+        Button {
+          guard t != tab else { return }
+          forward = t.index > tab.index
+          Haptics.tick()
+          tabPref = t.rawValue
+        } label: {
+          HStack(spacing: 5) {
+            Image(systemName: t.symbol).font(.system(size: 11, weight: .medium))
+              .symbolEffect(.bounce, value: selected)
+            Text(t.title).font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+          }
+          .foregroundStyle(selected ? Color.white : .primary)
+          .frame(maxWidth: .infinity, minHeight: 26)
+          .overlay(alignment: .topTrailing) {
+            // An update (or the one-time question) waits on the About pane.
+            if t == .about && updates.needsAttention && !selected {
+              Circle().fill(Color.accentColor).frame(width: 6, height: 6).offset(x: -10, y: 4)
+                .transition(.scale.combined(with: .opacity))
+            }
+          }
+          .background {
+            if selected {
+              RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor.gradient)
+                .matchedGeometryEffect(id: "tab", in: tabNS)
+                .shadow(color: Color.accentColor.opacity(0.3), radius: 3, y: 1)
+            }
+          }
+          .hoverBackground(enabled: !selected)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .keyboardShortcut(t.key, modifiers: .command)
+        .help("\(t.title) (⌘\(t.index + 1))")
       }
-      SRow(symbol: "macbook", color: .orange, title: "Make it the Mac output", subtitle: "When the speaker powers on") {
-        MiniSwitch(isOn: $setOutputPref).onChange(of: setOutputPref) { saved("Saved") }
-      }
+    }
+    .padding(3)
+    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(groupFill))
+    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
+    .animation(.snappy(duration: 0.3), value: tab)
+    .animation(.snappy, value: updates.needsAttention)
+  }
+
+  // MARK: Speaker pane: sound
+  var soundGroup: some View {
+    SettingsGroup(title: "Sound") {
+      levelRow
       SRow(symbol: "waveform.badge.checkmark", color: .green, title: "Keep stream alive", subtitle: "Prevents the idle crackle") {
         MiniSwitch(isOn: $keepAlivePref).onChange(of: keepAlivePref) {
           update("keep-alive setting"); Task { await model.refresh() }; saved(keepAlivePref ? "Keep-alive on" : "Keep-alive off")
@@ -1613,11 +1668,50 @@ struct SettingsView: View {
           saved(lockFormatPref ? "Format locked" : "Format unlocked")
         }
       }
+    }
+  }
+
+  // MARK: Behaviour pane: power
+  var powerGroup: some View {
+    SettingsGroup(title: "Power") {
+      SRow(symbol: "lock.open.fill", color: .purple, title: "Follow lock and unlock", subtitle: "On at unlock, off at lock and sleep") {
+        MiniSwitch(isOn: $autoPowerPref).onChange(of: autoPowerPref) { saved("Saved"); if autoPowerPref { autoPowerTurnedOn() } }
+      }
+      SRow(symbol: "macbook", color: .orange, title: "Make it the Mac output", subtitle: "When the speaker powers on") {
+        MiniSwitch(isOn: $setOutputPref).onChange(of: setOutputPref) { saved("Saved") }
+      }
       SRow(symbol: "command", color: .indigo, title: "Keyboard shortcut",
            subtitle: hotkeyPref ? "\(Hotkey.display) turns the speaker on or off" : "Off") {
         MiniSwitch(isOn: $hotkeyPref).onChange(of: hotkeyPref) { Hotkey.apply(); saved(hotkeyPref ? "\(Hotkey.display) on" : "Shortcut off") }
       }
-      levelRow
+      if !launchAgentInstalled { loginRow }
+    }
+  }
+
+  // MARK: About pane: help
+  var helpGroup: some View {
+    SettingsGroup(title: "Help") {
+      SRow(symbol: "stethoscope", color: .teal, title: "Copy diagnostics", subtitle: "Names and addresses removed") {
+        Button("Copy") {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(diagnostics(speakerName: model.name), forType: .string)
+          Haptics.done(); saved("Diagnostics copied")
+        }.controlSize(.small).fixedSize()
+      }
+      SRow(symbol: "doc.text.magnifyingglass", color: .gray, title: "Log", subtitle: "What KEFControl did, and why") {
+        Button("Open") { NSWorkspace.shared.open(logURL) }.controlSize(.small)
+      }
+      SRow(symbol: "arrow.counterclockwise", color: .red, title: "Reset behaviour",
+           subtitle: confirmReset ? "Click again to restore the defaults" : "Speaker and desk stay as they are") {
+        Button(confirmReset ? "Reset" : "Reset…") {
+          if confirmReset { resetBehaviour() } else {
+            withAnimation(.snappy) { confirmReset = true }
+            Task { try? await Task.sleep(nanoseconds: 3_000_000_000); withAnimation(.snappy) { confirmReset = false } }
+          }
+        }
+        .controlSize(.small).tint(confirmReset ? .red : nil)
+        .buttonStyle(.bordered)
+      }
     }
   }
 
@@ -1642,29 +1736,6 @@ struct SettingsView: View {
       }
     }
     .padding(.horizontal, 10).padding(.vertical, 8)
-  }
-
-  var footer: some View {
-    HStack {
-      Text("KEFControl \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")")
-        .font(.system(size: 10)).foregroundStyle(.tertiary)
-      Spacer()
-      Button {
-        if confirmReset { resetBehaviour() } else {
-          withAnimation(.snappy) { confirmReset = true }
-          Task { try? await Task.sleep(nanoseconds: 3_000_000_000); withAnimation(.snappy) { confirmReset = false } }
-        }
-      } label: {
-        Text(confirmReset ? "Click again to reset" : "Reset behaviour")
-          .font(.system(size: 10.5, weight: confirmReset ? .semibold : .regular))
-          .foregroundStyle(confirmReset ? Color.red : .secondary)
-          .padding(.horizontal, 6).padding(.vertical, 2).hoverBackground(radius: 5)
-          .contentTransition(.opacity)
-      }
-      .buttonStyle(PressScale())
-      .help("Restore the Behaviour and Headset handoff defaults. Speaker and desk stay as they are.")
-    }
-    .padding(.horizontal, 6)
   }
 
   func resetBehaviour() {
@@ -1779,6 +1850,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     }
     Hotkey.apply()
     startTimer(20)
+    _ = Updates.shared   // starts Sparkle's schedule (asks about automatic checks on the second launch)
     // A second launch (e.g. from Finder, when the icon was dragged out of the menu bar) asks us to show up.
     DistributedNotificationCenter.default().addObserver(forName: showNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
@@ -1877,10 +1949,20 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "KEF speaker")
       ?? NSImage(systemSymbolName: "hifispeaker", accessibilityDescription: "KEF speaker")
     img?.isTemplate = true
-    item.button?.image = img
+    // An update (or the one-time question) waits: a small accent dot on the icon, like a badge on a Dock icon.
+    let attention = MainActor.assumeIsolated { Updates.shared.model.needsAttention }
+    if attention, let base = img {
+      item.button?.image = badgedStatusImage(base)
+    } else {
+      item.button?.image = img
+    }
+    item.button?.setAccessibilityLabel(attention ? "KEF speaker, update available" : "KEF speaker")
     item.button?.appearsDisabled = model.away || !model.isOn
     item.button?.toolTip = model.away ? "KEFControl · away from the desk" : nil
   }
+
+  /// Open the menu (an update asks for attention, or a second launch).
+  func showPopover() { if !popover.isShown { item.isVisible = true; toggle() } }
 
   @objc func toggle() {
     if popover.isShown { popover.performClose(nil); return }
@@ -1928,8 +2010,13 @@ func renderPreviews(to dir: String) {
     discovery.scan()
     try? await Task.sleep(nanoseconds: 6_500_000_000)
     await shot(MainView(model: model) {}, "main-light.png", dark: false)
-    await shot(SettingsView(model: model, discovery: discovery) {}, "settings-light.png", dark: false)
-    await shot(SettingsView(model: model, discovery: discovery) {}, "settings-dark.png", dark: true)
+    let tabBefore = prefs.string(forKey: "settingsTab")
+    for (t, suffix) in [(SettingsTab.speaker, ""), (.behaviour, "-behaviour"), (.about, "-about")] {
+      prefs.set(t.rawValue, forKey: "settingsTab")
+      await shot(SettingsView(model: model, discovery: discovery) {}, "settings\(suffix)-light.png", dark: false)
+      await shot(SettingsView(model: model, discovery: discovery) {}, "settings\(suffix)-dark.png", dark: true)
+    }
+    prefs.set(tabBefore ?? SettingsTab.speaker.rawValue, forKey: "settingsTab")
     await shot(MainView(model: model) {}, "main-dark.png", dark: true)
     if let t = model.tune {
       await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Treble"), "tune-treble.png", dark: false)
@@ -1938,9 +2025,87 @@ func renderPreviews(to dir: String) {
     }
     model.source = "standby"; model.handedOff = true; model.handoffTarget = "AirPods Pro"
     await shot(MainView(model: model) {}, "standby-light.png", dark: false)
+    // The update card, in each state (release notes from the changelog's 1.3 section).
+    let um = Updates.shared.model
+    let md = (try? String(contentsOfFile: "CHANGELOG.md", encoding: .utf8))?.components(separatedBy: "\n## ").dropFirst().first ?? ""
+    um.version = "1.4"; um.notes = ReleaseNote.parse(md); um.size = 2_571_025
+    for (phase, file, dark, open) in [(UpdateModel.Phase.askPermission, "update-ask.png", false, false),
+                                      (.available, "update-available.png", false, false),
+                                      (.available, "update-notes-dark.png", true, true),
+                                      (.downloading, "update-downloading.png", false, false),
+                                      (.verifying, "update-verifying.png", false, false),
+                                      (.ready, "update-ready.png", false, false),
+                                      (.ready, "update-ready-dark.png", true, false),
+                                      (.failed("The update couldn't be verified."), "update-failed.png", false, false)] {
+      um.phase = phase; um.received = 1_034_000
+      await shot(UpdateCard(m: um, notesOpen: open), file, dark: dark)
+    }
+    um.phase = .available
+    await shot(MainView(model: model) {}, "main-update.png", dark: false)
+    um.phase = .upToDate; um.lastChecked = Date()
+    await shot(UpdatesSettings(m: um), "settings-updates.png", dark: false)
+    um.phase = .available; prefs.set(SettingsTab.behaviour.rawValue, forKey: "settingsTab")
+    await shot(SettingsView(model: model, discovery: discovery) {}, "settings-badge.png", dark: false)
+    prefs.set(tabBefore ?? SettingsTab.speaker.rawValue, forKey: "settingsTab")
+    um.phase = .idle
+    // The menu bar icon, plain and badged, on a light and a dark bar (4×).
+    for (name, appearance, bar) in [("menubar-light.png", NSAppearance.Name.aqua, NSColor(white: 0.93, alpha: 1)),
+                                    ("menubar-dark.png", .darkAqua, NSColor(white: 0.17, alpha: 1))] {
+      let scale: CGFloat = 4, w: CGFloat = 90, h: CGFloat = 24
+      let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w * scale), pixelsHigh: Int(h * scale), bitsPerSample: 8,
+                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+      rep.size = NSSize(width: w, height: h)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+      NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+        bar.setFill(); NSRect(x: 0, y: 0, width: w, height: h).fill()
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        for (i, sym) in ["hifispeaker.fill", "hifispeaker.fill", "hifispeaker"].enumerated() {
+          let base = NSImage(systemSymbolName: sym, accessibilityDescription: nil)!.withSymbolConfiguration(cfg)!
+          let im = badgedStatusImage(base, dot: i > 0)   // first: as it looks today, without an update
+          let x = 8 + CGFloat(i) * 28
+          im.draw(in: NSRect(x: x, y: (h - im.size.height) / 2, width: im.size.width, height: im.size.height))
+        }
+      }
+      NSGraphicsContext.restoreGraphicsState()
+      try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+    }
     model.handedOff = false; model.away = true
     await shot(MainView(model: model) {}, "away-light.png", dark: false)
     model.away = false
     exit(0)
   }
+}
+
+enum SettingsTab: String, CaseIterable {
+  case speaker, behaviour, about
+  var title: String { switch self { case .speaker: "Speaker"; case .behaviour: "Behaviour"; case .about: "About" } }
+  var symbol: String { switch self { case .speaker: "hifispeaker.fill"; case .behaviour: "switch.2"; case .about: "info.circle" } }
+  var index: Int { Self.allCases.firstIndex(of: self)! }
+  var key: KeyEquivalent { KeyEquivalent(Character(String(index + 1))) }
+}
+
+/// The menu bar symbol with an accent dot at its top right, the way the system badges an icon: the dot sits in
+/// a clear gap cut out of the symbol (no painted ring, so it works on any wallpaper and a translucent menu bar).
+/// Drawn at draw time, so the symbol follows the menu bar's own light or dark appearance.
+func badgedStatusImage(_ base: NSImage, dot showDot: Bool = true) -> NSImage {
+  let size = NSSize(width: base.size.width + 2, height: base.size.height)
+  let img = NSImage(size: size, flipped: false) { rect in
+    guard let ctx = NSGraphicsContext.current else { return false }
+    let d: CGFloat = 5.5
+    let dot = NSRect(x: rect.maxX - d, y: rect.maxY - d - 0.5, width: d, height: d)
+    ctx.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+    base.draw(in: NSRect(x: 0, y: 0, width: base.size.width, height: base.size.height))
+    NSColor.labelColor.set(); rect.fill(using: .sourceAtop)
+    if showDot {
+      ctx.compositingOperation = .destinationOut
+      NSBezierPath(ovalIn: dot.insetBy(dx: -1.4, dy: -1.4)).fill()
+    }
+    ctx.cgContext.endTransparencyLayer()
+    ctx.compositingOperation = .sourceOver
+    if showDot { NSColor.controlAccentColor.setFill(); NSBezierPath(ovalIn: dot).fill() }
+    return true
+  }
+  img.isTemplate = false
+  return img
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4 (unreleased)
+
+### New
+- **Updates inside the app.** KEFControl now finds new versions on its own and installs them in two clicks. When one is out, a small dot appears on the menu bar icon, and the update waits at the bottom of the menu: what's new, then **Install**, a download ring, **Restart Now**. It never interrupts you with a window. On its second launch it asks once whether to check automatically. Every update is checked against the project's signing key before it's installed.
+- **Settings in three tabs.** Settings had grown long. It's now split into **Speaker** (connection and sound), **Behaviour** (power, shortcut, headset handoff) and **About** (version, updates, diagnostics, log, reset). ⌘1, ⌘2 and ⌘3 switch tabs, and Settings opens where you left it.
+- **Livelier volume icon.** The speaker next to the volume slider fills its waves with the level, like Control Center.
+
 ## 1.3 (2026-12-19)
 
 This release is about trust: the speaker is on when you're at the Mac and off when you're not, the volume does what you expect, and the menu always shows what the speaker is actually doing.
