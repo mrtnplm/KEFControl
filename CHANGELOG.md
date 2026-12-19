@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4 (unreleased)
+## 1.4 (2026-12-19)
 
 ### New
 - **Updates inside the app.** KEFControl now finds new versions on its own and installs them in two clicks. When one is out, a small dot appears on the menu bar icon, and the update waits at the bottom of the menu: what's new, then **Install**, a download ring, **Restart Now**. It never interrupts you with a window. On its second launch it asks once whether to check automatically. Every update is checked against the project's signing key before it's installed.
