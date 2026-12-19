@@ -15,7 +15,7 @@
 //    Unreachable speaker = logged and ignored.
 //  * Undocking while on: stream released, best-effort standby.
 //
-//  Volume: on every power-on the speaker's own volume is set to the "Speaker level" setting (default 50),
+//  Volume: on every power-on the speaker's own volume is set to the "Volume at power-on" setting (default 50),
 //  so the Mac slider (USB volume, separate stage) has a usable range instead of living at 5–10 %.
 //
 //  Menu bar: a speaker icon (only while docked) opens a controller for the speaker
@@ -88,7 +88,14 @@ func log(_ s: String) {
 /// so a quick lock or sleep never waits behind it (or gets overtaken by it).
 private let powerLock = NSLock()
 private var _powerGen = 0
-func bumpPowerGen() -> Int { powerLock.lock(); defer { powerLock.unlock() }; _powerGen += 1; return _powerGen }
+/// The power request on the wire. A newer decision cancels it: a slow "usb" from an unlock mustn't
+/// land after the standby that sleep sends right behind it.
+private var inflight: URLSessionTask?
+func bumpPowerGen() -> Int {
+  powerLock.lock(); defer { powerLock.unlock() }
+  _powerGen += 1; inflight?.cancel(); inflight = nil
+  return _powerGen
+}
 func currentPowerGen() -> Int { powerLock.lock(); defer { powerLock.unlock() }; return _powerGen }
 
 func apiURL() -> URL? {
@@ -109,12 +116,21 @@ func setSource(_ source: String, attempts: Int = 1, timeout: TimeInterval = 5, g
     req.httpBody = body.data(using: .utf8)
     let sem = DispatchSemaphore(value: 0)
     var ok = false
-    URLSession.shared.dataTask(with: req) { _, resp, err in
+    let task = URLSession.shared.dataTask(with: req) { _, resp, err in
       ok = (resp as? HTTPURLResponse)?.statusCode == 200
-      if !ok { log("speaker \(source) attempt \(i) failed: \(err?.localizedDescription ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")") }
+      if (err as? URLError)?.code == .cancelled { log("speaker \(source): cancelled by a newer decision") }
+      else if !ok { log("speaker \(source) attempt \(i) failed: \(err?.localizedDescription ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")") }
       sem.signal()
-    }.resume()
+    }
+    if let gen {
+      powerLock.lock()
+      guard gen == _powerGen else { powerLock.unlock(); log("speaker \(source): superseded"); return false }
+      inflight = task
+      powerLock.unlock()
+    }
+    task.resume()
     sem.wait()
+    if gen != nil { powerLock.lock(); if inflight === task { inflight = nil }; powerLock.unlock() }
     if ok { log("speaker -> \(source)"); return true }
     if i < attempts { Thread.sleep(forTimeInterval: 2) }  // network is often not up right after wake
   }
@@ -282,7 +298,22 @@ func countsAsHeadset(_ id: AudioObjectID) -> Bool {
 }
 
 /// True while you've switched the Mac to another output: the KEF stays in standby.
-var handedOff = false
+/// Kept across restarts (with the output's UID), so a restart doesn't take the output back from a headset.
+var handedOff = false {
+  didSet {
+    guard handedOff != oldValue else { return }
+    if handedOff { prefs.set(deviceUID(defaultOutput()), forKey: "handoffUID") } else { prefs.removeObject(forKey: "handoffUID") }
+  }
+}
+/// At start: still on the headset we handed off to? Then stay handed off.
+func restoreHandoff() {
+  guard let uid = prefs.string(forKey: "handoffUID") else { return }
+  let d = defaultOutput()
+  if handoffEnabled, deviceUID(d) == uid, countsAsHeadset(d) {
+    handedOff = true; handoffTarget = name(d)
+    log("handoff restored: \(handoffTarget)")
+  } else { prefs.removeObject(forKey: "handoffUID") }
+}
 var handoffTarget = ""
 
 func defaultOutputChanged() {
@@ -307,6 +338,7 @@ func defaultOutputChanged() {
 func useSpeaker() {
   handedOff = false
   forceDefault = true
+  speakerPoweredOn()
   let wasActive = active
   update("use speaker")                     // powers on via autoPower if this is a transition
   // With this decision's gen: a lock or sleep right after must win over these retries.
@@ -366,8 +398,14 @@ func reconcile() {
     // The KEF (re)appeared, e.g. after a quick lock + unlock let a queued standby through: hand it
     // the output again, as at power-on.
     if active, found != nil, lastSeenDevice == 0 { wantDefault = true }
+    let vanished = found == nil && lastSeenDevice != 0
     lastSeenDevice = found ?? 0
-    if found != nil { learnDeskHub() }   // the KEF's hub, for KVM mode (kept current if re-cabled)
+    if vanished { kefVanished() }   // auto-standby? see StayOn.swift
+    if let found {
+      kefAppeared(found)   // it comes up at 100% Mac volume: back to the user's level before it's the output
+      kefCameBack()
+      learnDeskHub()       // the KEF's hub, for KVM mode (kept current if re-cabled)
+    }
   }
   guard active, let dev = found else { return }
   if wantDefault { if setOutput || forceDefault { makeDefault(dev) }; wantDefault = false; forceDefault = false }
@@ -441,7 +479,30 @@ func isDocked() -> Bool {
   // KVM mode: the monitor may still report its display on another input, so its USB hub decides too.
   if kvmActive && !deskHubHere() { return false }
   if dockDisplay.isEmpty { return true }   // "any location"
-  return connectedDisplayKeys().contains(dockDisplay)
+  return deskDisplayHere()
+}
+
+/// Desk display presence with hysteresis while the speaker is on: a monitor can drop off the bus for
+/// a moment (a DisplayPort link retrain, the screen blanking and coming back) without anyone leaving.
+/// Seen: a monitor vanished for under a second, and the speaker went standby, then usb.
+/// Missing for under `displayGrace` seconds still counts as docked while we're on; only holding on,
+/// never docking early.
+let displayGrace: TimeInterval = 3
+private var displayMissingSince: Date?
+private func deskDisplayHere() -> Bool {
+  if connectedDisplayKeys().contains(dockDisplay) {
+    if let since = displayMissingSince, active { log(String(format: "desk display back after %.1f s: no change", Date().timeIntervalSince(since))) }
+    displayMissingSince = nil
+    return true
+  }
+  guard active else { displayMissingSince = nil; return false }
+  // Grace over: undocked. The clock stays set until we're off (isDocked() is read more than once per decision).
+  if let since = displayMissingSince { return Date().timeIntervalSince(since) < displayGrace }
+  displayMissingSince = Date()
+  log("desk display gone: waiting \(Int(displayGrace)) s before standby")
+  // Decide once the grace is over (the 10 s poll would be late).
+  DispatchQueue.main.asyncAfter(deadline: .now() + displayGrace + 0.2) { displaysChanged(); update(isDocked() ? "docked" : "undocked") }
+  return true
 }
 
 var awake = true
@@ -475,6 +536,31 @@ func standbyUnlessBusy(attempts: Int, timeout: TimeInterval, gen: Int? = nil) ->
   return setSource("standby", attempts: attempts, timeout: timeout, gen: gen)
 }
 
+var sigterm: DispatchSourceSignal?   // kept alive for the app's lifetime
+
+/// Turn the speaker on for a power-on decision (source usb, then the power-on volume).
+func powerOnSpeaker(force: Bool, gen: Int) {
+  let handover = kvmMode && prefs.bool(forKey: "kvmHandedOver")
+  let vol = powerOnVolume()
+  apiQueue.async {
+    // Someone streaming on another source: leave it, as lock and sleep do ("Use speaker" still takes it).
+    // Already on usb (an app restart, a long display blink): keep the level the user has.
+    let src = currentSourceSync(timeout: 2)
+    if !force, let src, !["usb", "standby"].contains(src) { log("speaker is playing \(src): left on, not switched to usb"); return }
+    if setSource("usb", attempts: 5, gen: gen), vol > 0, gen == currentPowerGen(), src != "usb" || handover || force { setKefVolume(vol) }
+  }
+}
+
+/// "Follow lock and unlock" switched on in Settings while we're in use: act now, not at the next unlock.
+func autoPowerTurnedOn() {
+  guard autoPower, active, !leftOff, !(kvmMode && kvmHub.isEmpty) else { return }
+  log("settings: follow lock on while in use: turning the speaker on")
+  speakerPoweredOn()
+  wantDefault = true
+  powerOnSpeaker(force: false, gen: bumpPowerGen())
+  reconcile()
+}
+
 /// Single source of truth: speaker on iff awake, our session in front, unlocked and docked.
 func update(_ why: String, syncOff: Bool = false) {
   guard !previewMode else { return }
@@ -486,12 +572,10 @@ func update(_ why: String, syncOff: Bool = false) {
   let gen = bumpPowerGen()
   if want {
     log("ON (\(why))")
+    speakerPoweredOn()
     wantDefault = true
     standbyPending = false
-    if autoPower {
-      let vol = powerOnVolume()
-      apiQueue.async { if setSource("usb", attempts: 5, gen: gen), vol > 0, gen == currentPowerGen() { setKefVolume(vol) } }
-    }
+    if autoPower { powerOnSpeaker(force: why == "use speaker", gen: gen) }
   } else {
     log("OFF (\(why))")
     wantDefault = false
@@ -552,10 +636,15 @@ AudioObjectAddPropertyListenerBlock(systemObject, &devicesAddr, DispatchQueue.ma
 var defaultAddr = addr(kAudioHardwarePropertyDefaultOutputDevice)
 AudioObjectAddPropertyListenerBlock(systemObject, &defaultAddr, DispatchQueue.main) { _, _ in defaultOutputChanged() }
 // Common modes: keeps polling while an alert (e.g. the KVM suggestion) is open.
-RunLoop.main.add(Timer(timeInterval: 10, repeats: true) { _ in update("poll"); kvmPoll() }, forMode: .common)
+RunLoop.main.add(Timer(timeInterval: 10, repeats: true) { _ in update("poll"); kvmPoll(); checkStuckUSB("poll"); stayOnPoll() }, forMode: .common)
 
 _ = NSApplication.shared   // needed before NSScreen / screen-change notifications
 NSApplication.shared.setActivationPolicy(.accessory)
+if CommandLine.arguments.contains("--diagnostics") {
+  // Support: `KEFControl.app/Contents/MacOS/KEFControl --diagnostics` prints what "Copy diagnostics" copies.
+  print(diagnostics(speakerName: prefs.string(forKey: "speakerLabel") ?? ""))
+  exit(0)
+}
 log("started (host \(host), device \(deviceName), dock \(dockDisplay)\(kvmMode ? ", KVM hub \(kvmHub.isEmpty ? "not learned" : kvmHub)" : ""); docked=\(isDocked()) locked=\(screenIsLocked()))")
 if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < CommandLine.arguments.count {
   MainActor.assumeIsolated { renderPreviews(to: CommandLine.arguments[i + 1]) }   // dev only: no speaker control
@@ -571,6 +660,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < Com
   if let other = otherCopy() {
     log("already running (pid \(other.processIdentifier)), quitting")
     other.activate()
+    // Show its icon and popover (it may be dimmed away from the desk, or dragged out of the menu bar).
+    DistributedNotificationCenter.default().postNotificationName(.init("com.mrtnplm.kefcontrol.show"), object: nil, userInfo: nil, deliverImmediately: true)
     exit(0)
   }
   let relaunching = MainActor.assumeIsolated { offerMoveToApplications() }
@@ -578,7 +669,16 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < Com
     MainActor.assumeIsolated { menuBar = MenuBar() }
     setUpLoginItem()
     watchUSB()
+    restoreHandoff()
     update("start")
+    // Quit (menu, logout) or stopped (launchctl, kill): tell the widgets first.
+    let bye = { MainActor.assumeIsolated { menuBar?.publishNotRunning() } }
+    NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in bye() }
+    signal(SIGTERM, SIG_IGN)
+    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    term.setEventHandler { log("stopping (SIGTERM)"); bye(); exit(0) }
+    term.resume()
+    sigterm = term
   }
 }
 

@@ -1,0 +1,70 @@
+# Changelog
+
+## 1.3 (2026-12-19)
+
+This release is about trust: the speaker is on when you're at the Mac and off when you're not, the volume does what you expect, and the menu always shows what the speaker is actually doing.
+
+### New
+- **The speaker stays on while you use it.** The speaker has its own auto-standby that turns it off after a set time without sound (20 to 60 minutes, depending on its settings), even while you're working at the Mac (the silence KEFControl sends doesn't count as sound). KEFControl now notices and turns it straight back on.
+  - If you switch it off yourself (remote, KEF Connect, the speaker's button, or the menu, hotkey or Shortcuts), it stays off until you next unlock or wake the Mac. KEFControl tells the two apart by how long it has been since anything played.
+- **Volume in the menu.** A slider sets the speaker's own volume. It follows changes made anywhere else (remote, KEF Connect) within a second.
+- **Clearer volume settings.** "Speaker level" in Settings is now called **Volume at power-on**, which is what it always was: where the speaker starts each time it turns on. Dragging it no longer changes what you hear. A small tick on the menu's volume slider shows where that is. All the way left keeps the last volume.
+- **Live status.** The menu, menu bar icon and widgets update within a second when something changes on the speaker, through the speaker's own event feed. Before, they caught up every 20 seconds.
+- **Away from your desk, the icon stays.** It used to disappear. Now it's dimmed, the menu says the speaker is left alone, and Settings are always reachable. Opening KEFControl again (for example from Applications, if you dragged the icon out of the menu bar) shows the menu.
+- **Copy diagnostics.** The stethoscope button in Settings copies your settings and the recent log for a bug report. The speaker's name and address, display serial numbers and your user and computer names are removed. `KEFControl --diagnostics` prints the same thing in Terminal.
+- **USB self-repair.** Sometimes the speaker's USB chip starts in its firmware-update mode instead of as a speaker. The Mac then sees a device called "Bravo HD FW Update" and has nothing to play to. This was seen after a monitor's KVM switch handed the speaker back. KEFControl now restarts the speaker to fix it (up to twice), then asks you to replug the USB cable if that didn't help.
+
+### Fixed
+- **Full volume after standby.** When the speaker came out of standby, macOS sometimes saw its volume at 100% for about a second, and sound played in that moment came out at full volume. Coming back from a headset was the usual way to hit it. KEFControl now puts your volume back before the speaker becomes the output.
+- **A monitor that blinks off for a moment** no longer turns the speaker off and on. The desk display has to be gone for 3 seconds.
+- **Restarting the app** (an update, a login) no longer resets the speaker's volume, and no longer takes the sound back from a headset you're using.
+- **Unlocking no longer cuts off someone else.** If someone is playing over Wi-Fi, Bluetooth, TV or optical, unlocking leaves them alone, as locking already did. "Use speaker" still takes it over.
+- **A slow power-on can't land after sleep.** A newer decision now cancels a request that's still on its way, so the speaker can't end up on while the Mac sleeps.
+- **Widgets and Control Center** say "KEFControl isn't running" when the app has quit, instead of showing an old "On".
+- **Turning on "Follow lock and unlock"** acts right away instead of at the next unlock.
+- **One missed answer** from the speaker (while it boots, or a Wi-Fi hiccup) no longer shows "Not reachable".
+- **Away from the desk,** the hotkey, widgets and Shortcuts no longer contact the speaker at all.
+- **If you drag the icon out of the menu bar,** it stays out.
+
+## 1.2 (2026-12-13)
+
+### New
+- **Shared monitor (KVM):** if your monitor switches between computers and the speaker is plugged into the monitor's USB, the speaker follows the monitor. Turn it on in **Settings → Shared monitor (KVM)** on every Mac connected to the monitor.
+- **Per-Mac volume:** switch the monitor back and you get the volume you left with.
+- Switch the monitor to a Mac that's locked or asleep, and that Mac puts the speaker in standby.
+- If the monitor looks like it switches between computers while KVM mode is off, KEFControl asks once whether to turn it on.
+
+### Fixed
+- The widget says "Not reachable" when the speaker can't be reached, and "Monitor is on another computer" while the monitor is switched away.
+- The Control Center toggle no longer shows On while you're away from your desk.
+- After switching speakers, the header no longer keeps the old speaker's name.
+- Commands from the widget or Shortcuts while the speaker is waking up are ignored, so the power-on can't undo them.
+- Locking or sleeping right after "Use speaker" can no longer wake the speaker again.
+- Settings no longer stutters while you drag the level slider.
+- The app passes Apple's strict signature check.
+
+## 1.1 (2026-12-13)
+
+### New
+- **Widgets:** a desktop and Notification Center widget with status, a power button and the five sources.
+- **Control Center:** a power toggle for Control Center or the menu bar.
+- **Shortcuts and Siri:** Turn On, Put in Standby, Toggle and Switch Source actions.
+- **Keyboard shortcut:** ⌃⌥⌘K turns the speaker on or off from anywhere.
+
+### Changed
+- The bundle ID is now `com.mrtnplm.kefcontrol`. Settings from 1.0 move over automatically.
+
+### Fixed
+- Sleep no longer waits behind a slow power-on, and standby always goes out before the Mac sleeps.
+- After a quick lock and unlock, the KEF becomes the sound output again.
+- Locking or sleeping leaves the speaker on when someone is playing Bluetooth, Wi-Fi, TV or optical on it.
+- Monitors that report no serial number are recognised by the serial on their sticker.
+- Choosing a different speaker in Settings puts the previous one in standby.
+- Widgets, Shortcuts and the keyboard shortcut do nothing while you're away from your desk display.
+- Tuning changes can't be undone by a refresh that was already in progress.
+- Moving the app to Applications replaces the old copy safely.
+- The app finds the speaker on first launch more reliably.
+
+## 1.0 (2026-12-13)
+
+First release: power follows unlock, lock and sleep; silence against the idle crackle; headset handoff; desk display; source switching and speaker tuning.

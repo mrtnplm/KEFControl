@@ -1,6 +1,6 @@
 // KEFControl menu bar UI: main view (power, source, audio) and a Settings page
 // (speaker, Mac audio device, desk display, headset handoff, behaviour).
-// The icon is only shown while "at the desk" (the chosen display is connected, or any location).
+// Away from the desk the icon stays, dimmed, and the popover only says the speaker is left alone.
 // Firmware note: the LSX II accepts writes for source/power, volume and mute only;
 // Firmware 3.x runs the web API in authMode "setData": plain writes work for source/volume, but
 // tuning (kef:eqProfile/v2) must be signed (HMAC_SHA256_AES256, see KEF.signedSet).
@@ -13,6 +13,8 @@ import SwiftUI
 import WidgetKit
 
 var menuBar: MenuBar?
+/// Posted by a second launch: the running copy shows its icon and popover.
+let showNotification = Notification.Name("com.mrtnplm.kefcontrol.show")
 
 // MARK: async speaker API (UI side; the helper's power calls stay synchronous in main.swift)
 enum KEF {
@@ -45,6 +47,31 @@ enum KEF {
     let ok = (resp as? HTTPURLResponse)?.statusCode == 200 && !(String(data: data, encoding: .utf8) ?? "").contains("\"error\"")
     if !ok { log("ui: set \(path) failed") }
     return ok
+  }
+}
+
+/// The speaker's event queue. subscribe → queue id; poll → events, [] on a quiet timeout, nil when the
+/// queue is gone or the speaker doesn't answer.
+enum KEFEvents {
+  static let paths = ["settings:/kef/play/physicalSource", "player:volume"]
+  static func subscribe(at h: String) async -> String? {
+    guard let u = KEF.url("event/modifyQueue", at: h) else { return nil }
+    var req = URLRequest(url: u, timeoutInterval: 5)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let body: [String: Any] = ["subscribe": paths.map { ["path": $0, "type": "itemWithValue"] }, "unsubscribe": [Any]()]
+    req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+    guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+          let id = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) as? String, !id.isEmpty else { return nil }
+    return id   // "{uuid}", braces included
+  }
+  static func poll(_ queue: String, at h: String) async -> [[String: Any]]? {
+    guard let u = KEF.url("event/pollQueue", at: h, query: [.init(name: "queueId", value: queue), .init(name: "timeout", value: "25")]) else { return nil }
+    var req = URLRequest(url: u, timeoutInterval: 35)
+    req.cachePolicy = .reloadIgnoringLocalCacheData
+    guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+          let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
+    return arr
   }
 }
 
@@ -105,6 +132,13 @@ let sources: [Source] = [
 @MainActor
 final class SpeakerModel: ObservableObject {
   @Published var reachable = false
+  private var misses = 0
+  /// Away from the desk (or the monitor is on another computer): the popover shows that and touches nothing.
+  @Published var away = false
+  /// The speaker's own volume (player:volume), for the popover slider.
+  @Published var volume = 0
+  private var volumeTask: Task<Void, Never>?
+  private var volumeEditedAt = Date.distantPast
   @Published var loaded = false
   @Published var name = "KEF speaker"
   @Published var source = "standby"
@@ -120,7 +154,6 @@ final class SpeakerModel: ObservableObject {
   @Published var pending: Pending?          // an action in flight, shown until the speaker confirms it
   @Published var pendingSource: String?     // optimistic source selection
   var staticLoaded = false
-  private var levelTask: Task<Void, Never>?
 
   enum Pending: Equatable { case waking, sleeping }
   var busy: Bool { pending != nil }
@@ -138,9 +171,67 @@ final class SpeakerModel: ObservableObject {
 
   /// A different speaker was chosen: forget everything about the old one.
   func reset() {
-    tuneTask?.cancel(); tuneTask = nil; levelTask?.cancel()
+    stopEvents()
+    tuneTask?.cancel(); tuneTask = nil; volumeTask?.cancel()
     staticLoaded = false; loaded = false; reachable = false; tune = nil; name = "KEF speaker"; maxVolume = 100
     Task { await refresh() }
+    if !away { startEvents() }
+  }
+
+  /// Popover volume slider: the UI moves now, the speaker follows (debounced), and speaker events
+  /// don't pull the slider back while you're dragging.
+  func setVolume(_ v: Int) {
+    volume = v
+    volumeEditedAt = Date()
+    volumeTask?.cancel()
+    volumeTask = Task {
+      try? await Task.sleep(nanoseconds: 120_000_000)
+      guard !Task.isCancelled else { return }
+      await KEF.set("player:volume", "i32_", v)
+    }
+  }
+
+  // MARK: live events
+  // The speaker's event queue (/api/event/modifyQueue + long-poll pollQueue, verified on firmware 3.1):
+  // a source or volume change made anywhere (remote, KEF Connect, the speaker's buttons, auto-standby)
+  // shows here within a second. The 20 s poll stays as a fallback.
+  private var eventTask: Task<Void, Never>?
+  func startEvents() {
+    guard eventTask == nil, !host.isEmpty, !previewMode else { return }
+    let speaker = host
+    eventTask = Task { [weak self] in
+      var backoff: UInt64 = 2, wasDown = false, announced = false
+      while !Task.isCancelled {
+        guard let q = await KEFEvents.subscribe(at: speaker) else {
+          if !wasDown { wasDown = true; log("events: speaker not answering, retrying") }
+          try? await Task.sleep(nanoseconds: backoff * 1_000_000_000); backoff = min(backoff * 2, 60); continue
+        }
+        if wasDown || !announced { log(wasDown ? "events: live again" : "events: live"); announced = true }
+        backoff = 2; wasDown = false
+        while !Task.isCancelled {
+          guard let events = await KEFEvents.poll(q, at: speaker) else { break }   // queue gone (reboot, network): subscribe again
+          guard let self, speaker == host else { return }
+          self.apply(events)
+        }
+      }
+    }
+  }
+  func stopEvents() { eventTask?.cancel(); eventTask = nil }
+
+  private func apply(_ events: [[String: Any]]) {
+    var sourceChanged = false
+    for e in events {
+      guard let path = e["path"] as? String, let v = e["itemValue"] as? [String: Any], let t = v["type"] as? String else { continue }
+      switch path {
+      case "settings:/kef/play/physicalSource":
+        if let src = v[t] as? String, src != source { sourceChanged = true }
+      case "player:volume":
+        if let n = v[t] as? Int, Date().timeIntervalSince(volumeEditedAt) > 2 { withAnimation(.snappy(duration: 0.2)) { volume = n } }
+      default: break
+      }
+    }
+    // A full refresh: power, source, tuning and the icon move together, as with the poll.
+    if sourceChanged { Task { await refresh() } }
   }
 
   func refresh() async {
@@ -153,10 +244,15 @@ final class SpeakerModel: ObservableObject {
     let s = host.isEmpty ? nil : await KEF.get("settings:/kef/play/physicalSource") as? String
     guard seq == refreshSeq else { return }   // a newer refresh started meanwhile: its answer counts
     guard let s else {
+      // One missed answer (booting, a Wi-Fi hiccup) isn't "not reachable": ask once more first.
+      misses += 1
+      if misses == 1 && reachable { Task { try? await Task.sleep(nanoseconds: 1_500_000_000); await refresh() }; return }
       reachable = false; loaded = true; menuBar?.refreshIcon(); return
     }
+    misses = 0
     reachable = true
     source = s
+    if isOn, Date().timeIntervalSince(volumeEditedAt) > 2, let v = await KEF.get("player:volume") as? Int, seq == refreshSeq { volume = v }
     if !staticLoaded { await loadStatic() }
     if tuneTask == nil { await loadTune() }   // picks up changes made in KEF Connect too
     loaded = true
@@ -216,11 +312,11 @@ final class SpeakerModel: ObservableObject {
 
   /// Power on/off, then poll until the speaker itself confirms (max ~10 s).
   func setPower(_ on: Bool) {
-    guard pending == nil else { return }
+    guard pending == nil, !away else { return }   // away: the speaker at home isn't ours to switch
     guard reachable || on else { NSSound.beep(); return }   // can't send standby to a speaker we can't reach
     withAnimation(.snappy) { pending = on ? .waking : .sleeping }
     pendingSince = Date()
-    if on { useSpeaker() } else { Task { await KEF.set("settings:/kef/play/physicalSource", "kefPhysicalSource", "standby") } }
+    if on { useSpeaker() } else { speakerTurnedOffByHand(); Task { await KEF.set("settings:/kef/play/physicalSource", "kefPhysicalSource", "standby") } }
     Task {
       for _ in 0..<14 {
         try? await Task.sleep(nanoseconds: 700_000_000)
@@ -245,16 +341,6 @@ final class SpeakerModel: ObservableObject {
   }
   var shownSource: String { pendingSource ?? source }
 
-  /// Speaker level from Settings: hear it while you adjust (debounced), when the speaker is on.
-  func previewLevel(_ v: Int) {
-    guard isOn, v > 0 else { return }
-    levelTask?.cancel()
-    levelTask = Task {
-      try? await Task.sleep(nanoseconds: 250_000_000)
-      guard !Task.isCancelled else { return }
-      await KEF.set("player:volume", "i32_", v)
-    }
-  }
 }
 // main.swift globals, read through functions so the model stays the only UI state
 func main_handedOff() -> Bool { handedOff }
@@ -627,6 +713,7 @@ struct PowerButton: View {
 
 struct MainView: View {
   @ObservedObject var model: SpeakerModel
+  @AppStorage("startVolume", store: prefs) var startVolume = 50   // the tick on the volume slider
   let openSettings: () -> Void
   @Namespace private var sourceNS
   @State private var gearSpin = 0
@@ -636,6 +723,7 @@ struct MainView: View {
   var formatIsLocked: Bool { model.format == "48 kHz · 24-bit" }
 
   var statusText: String {
+    if model.away { return deskSwitchedAway() ? "Monitor is on another computer" : "Away from your desk" }
     if host.isEmpty { return "No speaker chosen" }
     if !model.loaded { return "Connecting…" }
     if model.pending == .waking { return "Waking up…" }
@@ -649,6 +737,7 @@ struct MainView: View {
     return "Standby"
   }
   var statusColor: Color {
+    if model.away { return .gray }
     if model.busy { return .accentColor }
     return model.isOn ? .green : (model.reachable ? .orange : .red)
   }
@@ -656,6 +745,9 @@ struct MainView: View {
   var body: some View {
     VStack(spacing: 10) {
       header
+      if model.away {
+        awayPanel.transition(.move(edge: .top).combined(with: .opacity))
+      } else {
       if host.isEmpty || (model.loaded && !model.reachable && !model.busy) {
         notFoundPanel.transition(.move(edge: .top).combined(with: .opacity))
       }
@@ -664,10 +756,13 @@ struct MainView: View {
       }
       if model.isOn {
         sourcePicker.transition(.move(edge: .top).combined(with: .opacity))
+        volumeRow.transition(.move(edge: .top).combined(with: .opacity))
         audioCard.transition(.move(edge: .top).combined(with: .opacity))
+      }
       }
       footer
     }
+    .animation(.snappy(duration: 0.3), value: model.away)
     .animation(.snappy(duration: 0.3), value: model.isOn)
     .animation(.snappy(duration: 0.3), value: model.reachable)
     .animation(.snappy(duration: 0.3), value: model.handedOff)
@@ -687,11 +782,49 @@ struct MainView: View {
         }
       }
       Spacer(minLength: 4)
-      PowerButton(isOn: model.isOn || model.pending == .waking, busy: model.busy, enabled: model.reachable && !model.busy) {
+      if !model.away { PowerButton(isOn: model.isOn || model.pending == .waking, busy: model.busy, enabled: model.reachable && !model.busy) {
         model.setPower(!model.isOn)
-      }
+      } }
     }
     .padding(.horizontal, 4).padding(.top, 2)
+  }
+
+  /// Away from the desk: nothing here switches the speaker at home; Settings stay reachable.
+  var awayPanel: some View {
+    HStack(spacing: 10) {
+      Image(systemName: deskSwitchedAway() ? "display.2" : "figure.walk")
+        .font(.system(size: 18)).foregroundStyle(.secondary).frame(width: 28)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("The speaker is left alone").font(.system(size: 12, weight: .medium))
+        Text(deskSwitchedAway() ? "The other computer has it now." : (dockDisplay.isEmpty ? "Not at the desk." : "Your desk display isn't connected."))
+          .font(.system(size: 10.5)).foregroundStyle(.secondary)
+      }
+      Spacer()
+    }
+    .padding(12)
+    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(groupFill))
+  }
+
+  /// The speaker's own volume, live (events) and set as you drag.
+  var volumeRow: some View {
+    HStack(spacing: 10) {
+      Image(systemName: model.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 18)
+        .contentTransition(.symbolEffect(.replace))
+      LevelSlider(value: Binding(get: { model.volume }, set: { _ in }), max: Int(model.maxVolume), tint: .accentColor,
+                  help: startVolume > 0
+                    ? "The speaker's volume now. Each time it turns on, it starts at \(startVolume) (the tick; change that in Settings → Volume at power-on)."
+                    : "The speaker's volume now.",
+                  marker: startVolume > 0 ? startVolume : nil) { model.setVolume($0) }
+      Text("\(model.volume)")
+        .font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
+        .frame(width: 26, alignment: .trailing)
+        .contentTransition(.numericText(value: Double(model.volume)))
+        .animation(.snappy(duration: 0.15), value: model.volume)
+    }
+    .padding(.horizontal, 12).padding(.vertical, 9)
+    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(groupFill))
+    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
   }
 
   var notFoundPanel: some View {
@@ -1050,11 +1183,15 @@ struct TuneSlider: View {
 }
 
 // MARK: settings view
-/// Speaker level slider: filled track, thumb that grows under the finger, live value,
-/// haptic ticks every 10, and 0 = "Keep" (leave the speaker's level alone).
+/// Volume slider (the menu's live volume, and Settings' volume at power-on): filled track, thumb that
+/// grows under the finger, haptic ticks every 10. For the power-on volume, 0 = "Keep last".
 struct LevelSlider: View {
   @Binding var value: Int
   let max: Int
+  var tint: Color = .pink
+  var help = ""
+  /// A small tick on the track (the menu's volume slider marks where the speaker starts at power-on).
+  var marker: Int? = nil
   var onChange: (Int) -> Void
   @State private var hover = false
   @State private var dragging = false
@@ -1065,9 +1202,14 @@ struct LevelSlider: View {
       let thumb: CGFloat = dragging ? 18 : (hover ? 16 : 14)
       ZStack(alignment: .leading) {
         Capsule().fill(Color.primary.opacity(0.08)).frame(height: dragging ? 8 : 6)
-        Capsule().fill(LinearGradient(colors: [Color.pink.opacity(0.75), .pink], startPoint: .leading, endPoint: .trailing))
+        Capsule().fill(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .leading, endPoint: .trailing))
           .frame(width: Swift.max(f * w, dragging ? 8 : 6), height: dragging ? 8 : 6)
           .opacity(value == 0 ? 0 : 1)
+        if let marker, marker > 0 {
+          let mf = Swift.min(CGFloat(marker) / CGFloat(Swift.max(max, 1)), 1)
+          Capsule().fill(Color.primary.opacity(0.35)).frame(width: 2, height: 10)
+            .offset(x: mf * (w - thumb) + thumb / 2 - 1)
+        }
         Circle().fill(.white)
           .overlay(Circle().strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5))
           .shadow(color: .black.opacity(dragging ? 0.3 : 0.18), radius: dragging ? 4 : 2, y: 1)
@@ -1091,7 +1233,7 @@ struct LevelSlider: View {
       .animation(.spring(response: 0.2, dampingFraction: 0.8), value: dragging)
     }
     .frame(height: 20)
-    .help("Drag to set the speaker's level at power-on. All the way left keeps whatever it is.")
+    .help(help)
   }
 }
 
@@ -1254,6 +1396,14 @@ struct SettingsView: View {
         }
         .buttonStyle(PressScale()).keyboardShortcut(.cancelAction).help("Back (Esc)")
         Spacer()
+        Button {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(diagnostics(speakerName: model.name), forType: .string)
+          Haptics.done(); saved("Diagnostics copied · names and addresses removed")
+        } label: {
+          Image(systemName: "stethoscope").font(.system(size: 12)).frame(width: 26, height: 22).hoverBackground(radius: 6)
+        }
+        .buttonStyle(PressScale()).help("Copy diagnostics for a bug report (settings and the recent log, without names, addresses or serials)")
         Button { NSWorkspace.shared.open(logURL) } label: {
           Image(systemName: "doc.text.magnifyingglass").font(.system(size: 12)).frame(width: 26, height: 22).hoverBackground(radius: 6)
         }
@@ -1445,7 +1595,7 @@ struct SettingsView: View {
     SettingsGroup(title: "Behaviour") {
       if !launchAgentInstalled { loginRow }
       SRow(symbol: "lock.open.fill", color: .purple, title: "Follow lock and unlock", subtitle: "On at unlock, off at lock and sleep") {
-        MiniSwitch(isOn: $autoPowerPref).onChange(of: autoPowerPref) { saved("Saved") }
+        MiniSwitch(isOn: $autoPowerPref).onChange(of: autoPowerPref) { saved("Saved"); if autoPowerPref { autoPowerTurnedOn() } }
       }
       SRow(symbol: "macbook", color: .orange, title: "Make it the Mac output", subtitle: "When the speaker powers on") {
         MiniSwitch(isOn: $setOutputPref).onChange(of: setOutputPref) { saved("Saved") }
@@ -1476,16 +1626,19 @@ struct SettingsView: View {
       IconTile(symbol: "speaker.wave.2.fill", color: .pink, size: 20)
       VStack(alignment: .leading, spacing: 5) {
         HStack {
-          Text("Speaker level").font(.system(size: 12.5))
+          Text("Volume at power-on").font(.system(size: 12.5))
           Spacer()
-          Text(startVolumePref == 0 ? "Keep" : "\(startVolumePref)")
+          Text(startVolumePref == 0 ? "Keep last" : "\(startVolumePref)")
             .font(.system(size: 12, weight: .semibold).monospacedDigit())
             .contentTransition(.numericText(value: Double(startVolumePref)))
             .animation(.snappy(duration: 0.15), value: startVolumePref)
         }
-        LevelSlider(value: $startVolumePref, max: Int(model.maxVolume)) { model.previewLevel($0) }
-        Text(model.isOn ? "Set at power-on · you hear it as you drag" : "Set at power-on · loudness stays on Mac keys")
+        // Only the starting point: dragging here doesn't change what you hear (that's the menu's slider).
+        LevelSlider(value: $startVolumePref, max: Int(model.maxVolume),
+                    help: "The speaker starts at this volume each time it turns on. All the way left keeps the volume it had.") { _ in }
+        Text(startVolumePref == 0 ? "Keeps the volume it had last time" : "Where it starts each time it turns on")
           .font(.system(size: 10.5)).foregroundStyle(.secondary)
+          .contentTransition(.opacity).animation(.snappy, value: startVolumePref == 0)
       }
     }
     .padding(.horizontal, 10).padding(.vertical, 8)
@@ -1525,6 +1678,38 @@ struct SettingsView: View {
     Haptics.done()
     saved("Defaults restored")
   }
+}
+
+// MARK: diagnostics
+/// Settings and the last 200 log lines for a bug report, with personal details taken out: the speaker's
+/// host, name and address, the desk display's serial, this Mac's name, the user's name and home folder.
+func diagnostics(speakerName: String) -> String {
+  let info = Bundle.main.infoDictionary
+  var model = [CChar](repeating: 0, count: 64); var size = model.count
+  sysctlbyname("hw.model", &model, &size, nil, 0)
+  let on = { (k: String) in prefs.bool(forKey: k) ? "on" : "off" }
+  let header = """
+    KEFControl \(info?["CFBundleShortVersionString"] as? String ?? "dev") (\(info?["CFBundleVersion"] as? String ?? "-"))
+    macOS \(ProcessInfo.processInfo.operatingSystemVersionString) · \(String(cString: model))
+    audio device: \(deviceName) · desk display: \(dockDisplay.isEmpty ? "any location" : "set") · KVM mode: \(on("kvmMode")), hub \(kvmHub.isEmpty ? "not learned" : "learned")
+    follow lock: \(on("autoPower")) · keep-alive: \(on("keepAlive")) · make output: \(on("setOutput")) · format lock: \(on("lockFormat")) · handoff: \(on("handoff")) · start volume: \(prefs.integer(forKey: "startVolume"))
+    now: active=\(active) docked=\(isDocked()) handedOff=\(handedOff) leftOff=\(leftOff) streaming=\(stream != nil)
+    ---- last 200 log lines ----
+    """
+  let lines = (try? String(contentsOf: logURL, encoding: .utf8))?
+    .split(separator: "\n", omittingEmptySubsequences: false).suffix(200).joined(separator: "\n") ?? "(no log)"
+  var text = header + "\n" + lines
+  var secrets = [host, prefs.string(forKey: "speakerLabel") ?? "", prefs.string(forKey: "dockDisplayName") ?? "",
+                 dockDisplay, NSHomeDirectory(), NSUserName(), NSFullUserName(), Host.current().localizedName ?? ""]
+  if speakerName != deviceName { secrets.append(speakerName) }
+  secrets += dockDisplay.split(separator: ":").dropFirst(2).map(String.init)   // vendor:model:SERIAL[:text serial]
+  for s in secrets.sorted(by: { $0.count > $1.count }) where s.count >= 3 {
+    text = text.replacingOccurrences(of: s, with: "‹redacted›")
+  }
+  for (pattern, with) in [(#"\b\d{1,3}(\.\d{1,3}){3}\b"#, "‹ip›"), (#"[A-Za-z0-9-]+\.local\b"#, "‹host›.local")] {
+    text = text.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+  }
+  return text
 }
 
 // MARK: status item
@@ -1594,33 +1779,51 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     }
     Hotkey.apply()
     startTimer(20)
-    Task { await model.refresh() }
+    // A second launch (e.g. from Finder, when the icon was dragged out of the menu bar) asks us to show up.
+    DistributedNotificationCenter.default().addObserver(forName: showNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.item.isVisible = true
+        if !self.popover.isShown { self.toggle() }
+      }
+    }
+    // After sleep the event queue is gone: subscribe afresh instead of waiting out the backoff.
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { guard let m = self?.model, !m.away else { return }; m.stopEvents(); m.startEvents() }
+    }
+    let docked = isDocked()
+    model.away = !docked; shownDocked = docked
+    if docked { Task { await model.refresh() }; model.startEvents() }
+    refreshIcon()
   }
 
   private func startTimer(_ every: TimeInterval) {
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: every, repeats: true) { [weak self] _ in
-      Task { @MainActor in if let s = self, s.item.isVisible { await s.model.refresh() } }
+      Task { @MainActor in if let s = self, !s.model.away { await s.model.refresh() } }
     }
   }
 
+  private var shownDocked: Bool?
+  /// Away, the icon stays (dimmed) so Settings are always reachable; the popover says the speaker is left alone.
   func dockedChanged(_ docked: Bool) {
-    guard item.isVisible != docked else { return }
-    item.isVisible = docked
-    publishStatus()   // widgets: "Away from your desk" / back
-    if !docked { popover.performClose(nil) }
-    else { Task { await model.refresh() } }
+    guard shownDocked != docked else { return }
+    shownDocked = docked
+    withAnimation(.snappy) { model.away = !docked }
+    if docked { model.startEvents(); Task { await model.refresh() } }
+    else { model.stopEvents() }
+    refreshIcon()   // and widgets: "Away from your desk" / back
   }
 
   func refreshSoon() {
-    Task { try? await Task.sleep(nanoseconds: 1_500_000_000); await model.refresh() }
+    Task { try? await Task.sleep(nanoseconds: 1_500_000_000); if isDocked() { await model.refresh() } }
   }
 
   func perform(_ c: KEFCommand) {
     log("command: \(c.rawValue)\(model.busy ? " (busy, ignored)" : "")")
     Task {
       // The model may be stale (refreshed only every 20 s, and not at all away from the desk).
-      if [.on, .off, .toggle].contains(c) { await model.refresh() }
+      if [.on, .off, .toggle].contains(c), isDocked() { await model.refresh() }   // away: run() refuses, no network
       run(c)
     }
   }
@@ -1659,14 +1862,24 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     if #available(macOS 26.0, *) { ControlCenter.shared.reloadAllControls() }
   }
 
+  /// Quitting: the widget and Control Center must not keep showing "On" with buttons nobody answers.
+  func publishNotRunning() {
+    let s = KEFShared.Status(name: model.name, reachable: false, on: false, pending: nil, source: "standby", handedOff: false,
+                             detail: "KEFControl isn't running", pendingSince: nil)
+    guard KEFShared.write(s) else { return }
+    WidgetCenter.shared.reloadAllTimelines()
+    if #available(macOS 26.0, *) { ControlCenter.shared.reloadAllControls() }
+  }
+
   func refreshIcon() {
     publishStatus()
-    let symbol = !model.reachable && model.loaded ? "hifispeaker.badge.exclamationmark" : (model.isOn ? "hifispeaker.fill" : "hifispeaker")
+    let symbol = model.away ? "hifispeaker" : !model.reachable && model.loaded ? "hifispeaker.badge.exclamationmark" : (model.isOn ? "hifispeaker.fill" : "hifispeaker")
     let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "KEF speaker")
       ?? NSImage(systemSymbolName: "hifispeaker", accessibilityDescription: "KEF speaker")
     img?.isTemplate = true
     item.button?.image = img
-    item.button?.appearsDisabled = !model.isOn
+    item.button?.appearsDisabled = model.away || !model.isOn
+    item.button?.toolTip = model.away ? "KEFControl · away from the desk" : nil
   }
 
   @objc func toggle() {
@@ -1681,7 +1894,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
       bg.autoresizingMask = [.width, .height]
       frame.addSubview(bg, positioned: .below, relativeTo: nil)
     }
-    Task { await model.refresh() }
+    if !model.away { Task { await model.refresh() } }
     popover.contentViewController?.view.window?.makeKey()
     startTimer(2)
   }
@@ -1725,6 +1938,9 @@ func renderPreviews(to dir: String) {
     }
     model.source = "standby"; model.handedOff = true; model.handoffTarget = "AirPods Pro"
     await shot(MainView(model: model) {}, "standby-light.png", dark: false)
+    model.handedOff = false; model.away = true
+    await shot(MainView(model: model) {}, "away-light.png", dark: false)
+    model.away = false
     exit(0)
   }
 }
