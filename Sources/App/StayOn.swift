@@ -16,8 +16,14 @@
 // the speaker back on. Turning it off from our own menu, hotkey or Shortcuts counts as left off too.
 // If the speaker can't be asked (slow network, our USB restart running), the check is tried again.
 //
+// Presence: auto-standby while nobody is at the Mac (no keyboard or mouse for 3 minutes, or the displays
+// asleep) is right, not a mistake: the Mac may simply be left unlocked. Then we let it rest and turn it
+// back on the moment someone is back (a key, the mouse, the displays waking). Music keeps the speaker on
+// by itself: its own auto-standby only counts silence.
+//
 // Safety net: a power-on whose retries all failed (the device never appeared) is retried from the
 // 10 s poll, at most once a minute.
+import AppKit
 import CoreAudio
 import Foundation
 
@@ -37,6 +43,12 @@ private var checking = false
 private var soundChanges: [Date] = []
 private var playingPIDs: Set<pid_t>?
 private var vanishedAt: Date?
+/// In standby by its own auto-standby while nobody was here: back on when someone is.
+private(set) var resting = false
+private var presenceTimer: Timer?
+private var displaysAsleep = false
+/// No keyboard or mouse for this long counts as away.
+private let awayAfterIdle: TimeInterval = 180
 
 /// Delay before deciding: past the KVM hub grace (3 s) and the hub debounce, and the display grace (3 s).
 private let decideAfter: TimeInterval = 6
@@ -44,10 +56,11 @@ private let decideAfter: TimeInterval = 6
 private let readQueue = DispatchQueue(label: "kef.read", attributes: .concurrent)
 
 /// Every power-on of ours (update's ON, Use Speaker, a re-wake).
-func speakerPoweredOn() { lastWake = Date(); leftOff = false; seenSinceWake = false; cancelCheck() }
+func speakerPoweredOn() { lastWake = Date(); leftOff = false; seenSinceWake = false; cancelCheck(); stopResting() }
 /// Our own menu, hotkey or Shortcuts put it in standby.
 func speakerTurnedOffByHand() {
-  leftOff = true; cancelCheck()
+  _ = bumpPowerGen()   // a power-on still on its way (re-wake, USB restart) must not land after this
+  leftOff = true; cancelCheck(); stopResting()
   log("speaker turned off in KEFControl: left off until the next power-on")
 }
 private func cancelCheck() { check?.cancel(); check = nil; checkTries = 0 }
@@ -56,6 +69,7 @@ private func cancelCheck() { check?.cancel(); check = nil; checkTries = 0 }
 func kefCameBack() {
   cancelCheck()
   seenSinceWake = true
+  stopResting()
   if leftOff && active { leftOff = false; lastWake = Date(); log("speaker turned back on: keeping it on again") }
 }
 
@@ -185,17 +199,63 @@ private func decide(_ why: String) {
                      quiet / 60, autoMins.map { "\($0) min" } ?? "off"))
           return
         }
+        if !userPresent() {
+          log(String(format: "speaker went to standby by itself after %.0f min quiet, and nobody is at the Mac: it comes back on when you do", quiet / 60))
+          startResting()
+          return
+        }
         log(String(format: "speaker went to standby by itself after %.0f min quiet (its %d min auto-standby): turning it back on", quiet / 60, mins))
         lastRewake = now
       } else {
         log("speaker in standby while in use, power-on didn't come through: turning it on")
       }
-      speakerPoweredOn()
-      wantDefault = true
-      let g = bumpPowerGen()
-      apiQueue.async { setSource("usb", attempts: 3, gen: g) }
+      rewake()
     }
   }
+}
+
+private func rewake() {
+  speakerPoweredOn()
+  wantDefault = true
+  let g = bumpPowerGen()
+  apiQueue.async { setSource("usb", attempts: 3, gen: g) }
+}
+
+// MARK: presence
+/// Seconds since the last key, click, mouse move or scroll in this session.
+func secondsSinceInput() -> TimeInterval {
+  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+}
+func userPresent() -> Bool { !displaysAsleep && secondsSinceInput() < awayAfterIdle }
+
+/// From startup: display sleep and wake (no Accessibility permission needed for any of this).
+func watchPresence() {
+  let nc = NSWorkspace.shared.notificationCenter
+  nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in displaysAsleep = true }
+  nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
+    displaysAsleep = false
+    if resting { checkBack() }
+  }
+}
+
+private func startResting() {
+  resting = true
+  // Cheap (one system call); only runs while resting, so coming back feels instant.
+  presenceTimer?.invalidate()
+  let t = Timer(timeInterval: 1, repeats: true) { _ in checkBack() }
+  t.tolerance = 0.3
+  RunLoop.main.add(t, forMode: .common)
+  presenceTimer = t
+}
+private func stopResting() { resting = false; presenceTimer?.invalidate(); presenceTimer = nil }
+
+private func checkBack() {
+  guard resting else { return }
+  guard active, !leftOff, autoPower, !deskSwitchedAway() else { stopResting(); return }
+  guard !displaysAsleep, secondsSinceInput() < 2 else { return }
+  log("you're back: turning the speaker on")
+  lastRewake = Date()   // switching it off again right away still counts as "by hand"
+  rewake()
 }
 
 /// The speaker's auto-standby time in minutes, or nil (never, or unknown). Synchronous: off main.

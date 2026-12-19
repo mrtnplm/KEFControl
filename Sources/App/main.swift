@@ -71,14 +71,20 @@ let logURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathCompon
 private let logHandle: FileHandle? = {
   let fm = FileManager.default
   try? fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-  // Keep it small: start over past 1 MB.
-  if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 1_000_000 { try? fm.removeItem(at: logURL) }
-  if !fm.fileExists(atPath: logURL.path) { fm.createFile(atPath: logURL.path, contents: nil) }
-  let h = try? FileHandle(forWritingTo: logURL); _ = try? h?.seekToEnd(); return h
+  // Keep it small: past 1 MB it moves to log.1 (the one before stays readable, e.g. right after an update).
+  if let size = (try? fm.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 1_000_000 {
+    let old = logURL.deletingPathExtension().appendingPathExtension("1.txt")
+    try? fm.removeItem(at: old); try? fm.moveItem(at: logURL, to: old)
+  }
+  // O_APPEND: every line lands at the end, even when a second copy (quitting at once) writes too.
+  let fd = open(logURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+  return fd >= 0 ? FileHandle(fileDescriptor: fd, closeOnDealloc: true) : nil
 }()
+private let logTime: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"; return f }()
+private let logLock = NSLock()
 func log(_ s: String) {
-  let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-  let line = "\(f.string(from: Date())) \(s)\n"
+  logLock.lock(); defer { logLock.unlock() }   // DateFormatter and the handle, from any thread
+  let line = "\(logTime.string(from: Date())) \(s)\n"
   try? logHandle?.write(contentsOf: Data(line.utf8))
 }
 
@@ -318,7 +324,10 @@ var handoffTarget = ""
 
 func defaultOutputChanged() {
   let d = defaultOutput()
-  if let kef = findDevice(), d == kef { if handedOff { log("handoff ended: \(deviceName) chosen") }; handedOff = false; return }
+  if let kef = findDevice(), d == kef {
+    if handedOff { log("handoff ended: \(deviceName) chosen"); handedOff = false; update("speaker chosen") }   // keep-alive resumes now
+    return
+  }
   // Wait a beat: if the KEF itself is vanishing (standby), this is macOS falling back, not a choice.
   DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
     let now = defaultOutput()
@@ -400,7 +409,11 @@ func reconcile() {
     if active, found != nil, lastSeenDevice == 0 { wantDefault = true }
     let vanished = found == nil && lastSeenDevice != 0
     lastSeenDevice = found ?? 0
-    if vanished { kefVanished() }   // auto-standby? see StayOn.swift
+    if vanished {
+      // Its listeners go with it: a device ID can come back later (coreaudiod restart), and must be watched afresh.
+      unwatchFormat(); kefDeviceGone()
+      kefVanished()   // auto-standby? see StayOn.swift
+    }
     if let found {
       kefAppeared(found)   // it comes up at 100% Mac volume: back to the user's level before it's the output
       kefCameBack()
@@ -561,10 +574,14 @@ func autoPowerTurnedOn() {
   reconcile()
 }
 
+/// Someone could be looking at the menu: awake, our session in front, unlocked.
+func macInUse() -> Bool { awake && sessionActive && !screenIsLocked() }
+
 /// Single source of truth: speaker on iff awake, our session in front, unlocked and docked.
 func update(_ why: String, syncOff: Bool = false) {
   guard !previewMode else { return }
-  let docked = isDocked(); MainActor.assumeIsolated { menuBar?.dockedChanged(docked) }
+  let docked = isDocked(), inUse = macInUse()
+  MainActor.assumeIsolated { menuBar?.dockedChanged(docked); menuBar?.inUseChanged(inUse) }
   let want = awake && sessionActive && !screenIsLocked() && docked && !(handoffEnabled && handedOff)
   if want == active { reconcile(); return }
   active = want
@@ -636,7 +653,10 @@ AudioObjectAddPropertyListenerBlock(systemObject, &devicesAddr, DispatchQueue.ma
 var defaultAddr = addr(kAudioHardwarePropertyDefaultOutputDevice)
 AudioObjectAddPropertyListenerBlock(systemObject, &defaultAddr, DispatchQueue.main) { _, _ in defaultOutputChanged() }
 // Common modes: keeps polling while an alert (e.g. the KVM suggestion) is open.
-RunLoop.main.add(Timer(timeInterval: 10, repeats: true) { _ in update("poll"); kvmPoll(); checkStuckUSB("poll"); stayOnPoll() }, forMode: .common)
+// Local checks only (no network unless KVM has no live volume): every input also has its own notification.
+let corePoll = Timer(timeInterval: 10, repeats: true) { _ in update("poll"); kvmPoll(); checkStuckUSB("poll"); stayOnPoll() }
+corePoll.tolerance = 2
+RunLoop.main.add(corePoll, forMode: .common)
 
 _ = NSApplication.shared   // needed before NSScreen / screen-change notifications
 NSApplication.shared.setActivationPolicy(.accessory)
@@ -669,6 +689,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-preview"), i + 1 < Com
     MainActor.assumeIsolated { menuBar = MenuBar() }
     setUpLoginItem()
     watchUSB()
+    watchPresence()
     restoreHandoff()
     update("start")
     // Quit (menu, logout) or stopped (launchctl, kill): tell the widgets first.

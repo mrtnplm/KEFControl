@@ -161,7 +161,12 @@ private func readVolume(timeout: TimeInterval) {
   }
 }
 func noteVolumeForHandover() { readVolume(timeout: 0.5) }
-func kvmPoll() { if kvmActive { readVolume(timeout: 2) } }
+func kvmPoll() {
+  guard kvmActive else { return }
+  // The menu's event feed already knows the volume: no request needed.
+  let live = MainActor.assumeIsolated { menuBar.flatMap { $0.model.eventsLive && $0.model.isOn ? $0.model.volume : nil } }
+  if let v = live, v > 0 { prefs.set(v, forKey: "kvmVolume") } else { readVolume(timeout: 2) }
+}
 /// The desk was switched away: give this Mac's volume back when it returns.
 func markHandedOver() { prefs.set(true, forKey: "kvmHandedOver") }
 /// Volume for a power-on: this Mac's own after a handover, else "Volume at power-on" (0 = leave alone).

@@ -77,6 +77,9 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotifica
   private var cancelDownload: (() -> Void)?
   private var cancelCheck: (() -> Void)?
   private var loggedFeed: String?
+  /// Install was asked for while Sparkle wasn't waiting for an answer (the notification's button after a
+  /// restart): check now and install what it finds.
+  private var installWhenFound = false
   /// scripts/test-update.sh: a local test feed AND updateTestAutoInstall. Then the app checks at launch and
   /// clicks Install and Restart Now itself. Signatures are checked exactly as always.
   private let autoInstallTest = !(prefs.string(forKey: "updateFeedURL") ?? "").isEmpty && prefs.bool(forKey: "updateTestAutoInstall")
@@ -96,7 +99,12 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotifica
   }
 
   private func ui(_ f: @escaping @MainActor (UpdateModel) -> Void) {
-    let apply = { MainActor.assumeIsolated { f(self.model); menuBar?.refreshIcon() } }
+    // The icon only changes with "something waits for you"; not on every download chunk.
+    let apply = { MainActor.assumeIsolated {
+      let before = self.model.needsAttention
+      f(self.model)
+      if self.model.needsAttention != before { menuBar?.refreshIcon() }
+    } }
     if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
   }
   private func set(_ p: UpdateModel.Phase) { ui { m in withAnimation(.snappy(duration: 0.35)) { m.phase = p } } }
@@ -107,7 +115,14 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotifica
     updater.checkForUpdates()
   }
   func install() {
-    guard choiceReply != nil else { return }
+    guard choiceReply != nil else {
+      guard !installWhenFound else { return }
+      installWhenFound = true
+      log("updates: Install asked with no update pending: checking first")
+      ui { _ in menuBar?.showPopover() }
+      checkNow()
+      return
+    }
     ui { $0.restartsByItself = true }
     clearNotification()
     reply(.install)
@@ -162,6 +177,7 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotifica
     log("update found: \(item.displayVersionString)")
     // Found on its own (not Check Now): tell once per version, in Notification Center.
     if !state.userInitiated && !autoInstallTest { notify(item) }
+    if installWhenFound { installWhenFound = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.install() } }
     if autoInstallTest { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.install() } }
   }
 
@@ -169,7 +185,7 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotifica
   func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
 
   func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
-    cancelCheck = nil
+    cancelCheck = nil; installWhenFound = false
     acknowledgement()
     ui { $0.lastChecked = Date() }
     set(.upToDate)
@@ -180,7 +196,7 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate, UNUserNotifica
   }
 
   func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
-    cancelCheck = nil; cancelDownload = nil; choiceReply = nil
+    cancelCheck = nil; installWhenFound = false; cancelDownload = nil; choiceReply = nil
     acknowledgement()
     log("update failed: \(error.localizedDescription)")
     set(.failed(error.localizedDescription))
