@@ -104,39 +104,26 @@ func bumpPowerGen() -> Int {
 }
 func currentPowerGen() -> Int { powerLock.lock(); defer { powerLock.unlock() }; return _powerGen }
 
-func apiURL() -> URL? {
-  guard !host.isEmpty else { return nil }
-  var c = URLComponents(); c.scheme = "http"; c.host = host; c.path = "/api/setData"
-  return c.url
-}
 
 @discardableResult
 func setSource(_ source: String, attempts: Int = 1, timeout: TimeInterval = 5, gen: Int? = nil) -> Bool {
-  guard let url = apiURL() else { return false }
-  let body = #"{"path":"settings:/kef/play/physicalSource","roles":"value","value":{"type":"kefPhysicalSource","kefPhysicalSource":"\#(source)"}}"#
+  guard let req = KEF.setRequest("settings:/kef/play/physicalSource", "kefPhysicalSource", source, timeout: timeout) else { return false }
   for i in 1...attempts {
     if let gen, gen != currentPowerGen() { log("speaker \(source): superseded"); return false }
-    var req = URLRequest(url: url, timeoutInterval: timeout)
-    req.httpMethod = "POST"
-    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.httpBody = body.data(using: .utf8)
-    let sem = DispatchSemaphore(value: 0)
-    var ok = false
-    let task = URLSession.shared.dataTask(with: req) { _, resp, err in
-      ok = (resp as? HTTPURLResponse)?.statusCode == 200
-      if (err as? URLError)?.code == .cancelled { log("speaker \(source): cancelled by a newer decision") }
-      else if !ok { log("speaker \(source) attempt \(i) failed: \(err?.localizedDescription ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? 0)")") }
-      sem.signal()
+    var task: URLSessionDataTask?
+    let r = SpeakerSync.run(req) { t in
+      // Registered under the lock, so a newer decision (bumpPowerGen) can cancel it while it's on its way.
+      guard let gen else { return true }
+      powerLock.lock(); defer { powerLock.unlock() }
+      guard gen == _powerGen else { return false }
+      inflight = t; task = t
+      return true
     }
-    if let gen {
-      powerLock.lock()
-      guard gen == _powerGen else { powerLock.unlock(); log("speaker \(source): superseded"); return false }
-      inflight = task
-      powerLock.unlock()
-    }
-    task.resume()
-    sem.wait()
+    if r.aborted { log("speaker \(source): superseded"); return false }
     if gen != nil { powerLock.lock(); if inflight === task { inflight = nil }; powerLock.unlock() }
+    let ok = r.status == 200
+    if (r.error as? URLError)?.code == .cancelled { log("speaker \(source): cancelled by a newer decision") }
+    else if !ok { log("speaker \(source) attempt \(i) failed: \(r.error?.localizedDescription ?? "HTTP \(r.status ?? 0)")") }
     if ok { log("speaker -> \(source)"); return true }
     if i < attempts { Thread.sleep(forTimeInterval: 2) }  // network is often not up right after wake
   }
@@ -144,18 +131,10 @@ func setSource(_ source: String, attempts: Int = 1, timeout: TimeInterval = 5, g
 }
 
 func setKefVolume(_ v: Int) {
-  guard let url = apiURL() else { return }
-  var req = URLRequest(url: url, timeoutInterval: 5)
-  req.httpMethod = "POST"
-  req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-  req.httpBody = #"{"path":"player:volume","roles":"value","value":{"type":"i32_","i32_":\#(v)}}"#.data(using: .utf8)
-  let sem = DispatchSemaphore(value: 0)
-  URLSession.shared.dataTask(with: req) { _, resp, err in
-    if (resp as? HTTPURLResponse)?.statusCode == 200 { log("speaker volume -> \(v)") }
-    else { log("speaker volume failed: \(err?.localizedDescription ?? "HTTP error")") }
-    sem.signal()
-  }.resume()
-  sem.wait()
+  guard let req = KEF.setRequest("player:volume", "i32_", v, timeout: 5) else { return }
+  let r = SpeakerSync.run(req)
+  if r.status == 200 { log("speaker volume -> \(v)") }
+  else { log("speaker volume failed: \(r.error?.localizedDescription ?? "HTTP error")") }
 }
 
 // MARK: CoreAudio helpers
@@ -501,21 +480,18 @@ func isDocked() -> Bool {
 /// Missing for under `displayGrace` seconds still counts as docked while we're on; only holding on,
 /// never docking early.
 let displayGrace: TimeInterval = 3
-private var displayMissingSince: Date?
+private var deskGrace = DisplayGrace(grace: displayGrace)
 private func deskDisplayHere() -> Bool {
-  if connectedDisplayKeys().contains(dockDisplay) {
-    if let since = displayMissingSince, active { log(String(format: "desk display back after %.1f s: no change", Date().timeIntervalSince(since))) }
-    displayMissingSince = nil
-    return true
+  let (here, event) = deskGrace.check(displayHere: connectedDisplayKeys().contains(dockDisplay), active: active, now: Date())
+  switch event {
+  case .back(let after): log(String(format: "desk display back after %.1f s: no change", after))
+  case .gone:
+    log("desk display gone: waiting \(Int(displayGrace)) s before standby")
+    // Decide once the grace is over (the 10 s poll would be late).
+    DispatchQueue.main.asyncAfter(deadline: .now() + displayGrace + 0.2) { displaysChanged(); update(isDocked() ? "docked" : "undocked") }
+  case nil: break
   }
-  guard active else { displayMissingSince = nil; return false }
-  // Grace over: undocked. The clock stays set until we're off (isDocked() is read more than once per decision).
-  if let since = displayMissingSince { return Date().timeIntervalSince(since) < displayGrace }
-  displayMissingSince = Date()
-  log("desk display gone: waiting \(Int(displayGrace)) s before standby")
-  // Decide once the grace is over (the 10 s poll would be late).
-  DispatchQueue.main.asyncAfter(deadline: .now() + displayGrace + 0.2) { displaysChanged(); update(isDocked() ? "docked" : "undocked") }
-  return true
+  return here
 }
 
 var awake = true
@@ -523,20 +499,7 @@ var sessionActive = true
 
 /// The speaker's source right now (asked, not remembered), or nil if it doesn't answer in time.
 func currentSourceSync(timeout: TimeInterval) -> String? {
-  guard !host.isEmpty else { return nil }
-  var c = URLComponents(); c.scheme = "http"; c.host = host; c.path = "/api/getData"
-  c.queryItems = [.init(name: "path", value: "settings:/kef/play/physicalSource"), .init(name: "roles", value: "value")]
-  guard let url = c.url else { return nil }
-  var req = URLRequest(url: url, timeoutInterval: timeout); req.cachePolicy = .reloadIgnoringLocalCacheData
-  let sem = DispatchSemaphore(value: 0); var out: String?
-  URLSession.shared.dataTask(with: req) { data, _, _ in
-    if let data, let a = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-      out = a.first?["kefPhysicalSource"] as? String
-    }
-    sem.signal()
-  }.resume()
-  sem.wait()
-  return out
+  SpeakerSync.value("settings:/kef/play/physicalSource", timeout: timeout) as? String
 }
 
 /// Standby, unless someone is using the speaker on Bluetooth, Wi-Fi, TV or optical: locking or sleeping

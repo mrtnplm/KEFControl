@@ -1,0 +1,99 @@
+// Dev only: render every screen to PNG (KEFControl --render-preview DIR). Touches nothing.
+import AppKit
+import CommonCrypto
+import ServiceManagement
+import CoreAudio
+import CryptoKit
+import SwiftUI
+import WidgetKit
+
+// MARK: dev: render the views to PNGs (KEFControl --render-preview DIR); touches nothing
+@MainActor
+func renderPreviews(to dir: String) {
+  let model = SpeakerModel(), discovery = Discovery()
+  func shot(_ view: some View, _ file: String, dark: Bool) async {
+    let v = NSHostingView(rootView: view.padding(12).frame(width: 340).background(Color(nsColor: .windowBackgroundColor)))
+    let w = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+    w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    v.wantsLayer = true
+    v.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    w.contentView = v; v.layoutSubtreeIfNeeded(); w.setContentSize(v.fittingSize); w.orderBack(nil)
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    v.layoutSubtreeIfNeeded(); w.setContentSize(v.fittingSize)
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
+    w.orderOut(nil)
+  }
+  Task {
+    for _ in 0..<6 { await model.refresh(); if model.reachable { break }; try? await Task.sleep(nanoseconds: 2_000_000_000) }
+    if let n = prefs.string(forKey: "previewName") { model.name = n }   // README screenshots: -previewName "KEF LSX II"
+    discovery.scan()
+    try? await Task.sleep(nanoseconds: 6_500_000_000)
+    await shot(MainView(model: model) {}, "main-light.png", dark: false)
+    let tabBefore = prefs.string(forKey: "settingsTab")
+    for (t, suffix) in [(SettingsTab.speaker, ""), (.behaviour, "-behaviour"), (.about, "-about")] {
+      prefs.set(t.rawValue, forKey: "settingsTab")
+      await shot(SettingsView(model: model, discovery: discovery) {}, "settings\(suffix)-light.png", dark: false)
+      await shot(SettingsView(model: model, discovery: discovery) {}, "settings\(suffix)-dark.png", dark: true)
+    }
+    prefs.set(tabBefore ?? SettingsTab.speaker.rawValue, forKey: "settingsTab")
+    await shot(MainView(model: model) {}, "main-dark.png", dark: true)
+    if let t = model.tune {
+      await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Treble"), "tune-treble.png", dark: false)
+      await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Desk"), "tune-desk-dark.png", dark: true)
+      await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Bass"), "tune-bass.png", dark: false)
+    }
+    model.source = "standby"; model.handedOff = true; model.handoffTarget = "AirPods Pro"
+    await shot(MainView(model: model) {}, "standby-light.png", dark: false)
+    // The update card, in each state (release notes from the changelog's 1.3 section).
+    let um = Updates.shared.model
+    let md = (try? String(contentsOfFile: "CHANGELOG.md", encoding: .utf8))?.components(separatedBy: "\n## ").dropFirst().first ?? ""
+    um.version = "1.4"; um.notes = ReleaseNote.parse(md); um.size = 2_571_025
+    for (phase, file, dark, open) in [(UpdateModel.Phase.askPermission, "update-ask.png", false, false),
+                                      (.available, "update-available.png", false, false),
+                                      (.available, "update-notes-dark.png", true, true),
+                                      (.downloading, "update-downloading.png", false, false),
+                                      (.verifying, "update-verifying.png", false, false),
+                                      (.ready, "update-ready.png", false, false),
+                                      (.ready, "update-ready-dark.png", true, false),
+                                      (.failed("The update couldn't be verified."), "update-failed.png", false, false)] {
+      um.phase = phase; um.received = 1_034_000
+      await shot(UpdateCard(m: um, notesOpen: open), file, dark: dark)
+    }
+    um.phase = .available
+    await shot(MainView(model: model) {}, "main-update.png", dark: false)
+    um.phase = .upToDate; um.lastChecked = Date()
+    await shot(UpdatesSettings(m: um), "settings-updates.png", dark: false)
+    um.phase = .available; prefs.set(SettingsTab.behaviour.rawValue, forKey: "settingsTab")
+    await shot(SettingsView(model: model, discovery: discovery) {}, "settings-badge.png", dark: false)
+    prefs.set(tabBefore ?? SettingsTab.speaker.rawValue, forKey: "settingsTab")
+    um.phase = .idle
+    // The menu bar icon, plain and badged, on a light and a dark bar (4×).
+    for (name, appearance, bar) in [("menubar-light.png", NSAppearance.Name.aqua, NSColor(white: 0.93, alpha: 1)),
+                                    ("menubar-dark.png", .darkAqua, NSColor(white: 0.17, alpha: 1))] {
+      let scale: CGFloat = 4, w: CGFloat = 90, h: CGFloat = 24
+      let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w * scale), pixelsHigh: Int(h * scale), bitsPerSample: 8,
+                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+      rep.size = NSSize(width: w, height: h)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+      NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+        bar.setFill(); NSRect(x: 0, y: 0, width: w, height: h).fill()
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        for (i, sym) in ["hifispeaker.fill", "hifispeaker.fill", "hifispeaker"].enumerated() {
+          let base = NSImage(systemSymbolName: sym, accessibilityDescription: nil)!.withSymbolConfiguration(cfg)!
+          let im = badgedStatusImage(base, dot: i > 0)   // first: as it looks today, without an update
+          let x = 8 + CGFloat(i) * 28
+          im.draw(in: NSRect(x: x, y: (h - im.size.height) / 2, width: im.size.width, height: im.size.height))
+        }
+      }
+      NSGraphicsContext.restoreGraphicsState()
+      try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
+    }
+    model.handedOff = false; model.away = true
+    await shot(MainView(model: model) {}, "away-light.png", dark: false)
+    model.away = false
+    exit(0)
+  }
+}

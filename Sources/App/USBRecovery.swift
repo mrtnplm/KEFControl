@@ -14,7 +14,6 @@
 import AppKit
 import IOKit
 
-private let savitechVendor = 0x262A
 private let maxTries = 2
 /// The loader must stay up this long before we act (a normal start may show it for a moment).
 private let stuckFor: TimeInterval = 4
@@ -35,9 +34,9 @@ private var lastSkip = ""
 func stuckKEFChip() -> String? {
   var found: String?
   forEachUSBDevice { d in
-    let product = usbString(d, "USB Product Name") ?? "", p = product.lowercased()
+    let product = usbString(d, "USB Product Name") ?? ""
     let vid = usbInt(d, "idVendor") ?? 0
-    guard p.contains("fw update") && (p.contains("bravo") || vid == savitechVendor) else { return true }
+    guard isStuckLoader(product: product, vendorID: vid) else { return true }
     if kvmActive && parentChain(d).joined(separator: ">") != kvmHub { return true }
     let pid = usbInt(d, "idProduct") ?? 0, bcd = usbInt(d, "bcdDevice") ?? 0
     found = "\(product) [\(String(format: "%04x:%04x", vid, pid)) bcd \(String(format: "%04x", bcd))]"
