@@ -62,6 +62,7 @@ func speakerTurnedOffByHand() {
   _ = bumpPowerGen()   // a power-on still on its way (re-wake, USB restart) must not land after this
   leftOff = true; cancelCheck(); stopResting()
   log("speaker turned off in KEFControl: left off until the next power-on")
+  noteActivity("Turned off by you", symbol: "power")
 }
 private func cancelCheck() { check?.cancel(); check = nil; checkTries = 0 }
 
@@ -200,11 +201,13 @@ private func decide(_ why: String) {
           return
         case .rest:
           log(String(format: "speaker went to standby by itself after %.0f min quiet, and nobody is at the Mac: it comes back on when you do", quiet / 60))
+          noteActivity("Resting: nobody at the Mac", symbol: "moon.zzz")
           startResting()
           return
         case .rewake:
           log(String(format: "speaker went to standby by itself after %.0f min quiet (its %d min auto-standby): turning it back on", quiet / 60, autoMins ?? 0))
           lastRewake = now
+          noteActivity("Turned back on after its auto-standby", symbol: "arrow.clockwise")
         }
       } else {
         log("speaker in standby while in use, power-on didn't come through: turning it on")
@@ -254,6 +257,7 @@ private func checkBack() {
   guard active, !leftOff, autoPower, !deskSwitchedAway() else { stopResting(); return }
   guard !displaysAsleep, secondsSinceInput() < 2 else { return }
   log("you're back: turning the speaker on")
+  noteActivity("Turned on when you came back", symbol: "figure.wave")
   lastRewake = Date()   // switching it off again right away still counts as "by hand"
   rewake()
 }

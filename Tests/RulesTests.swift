@@ -154,3 +154,19 @@ final class ReleaseNotesTests: XCTestCase {
     XCTAssertEqual(ReleaseNote.parse("").count, 0)
   }
 }
+
+final class ActivityTests: XCTestCase {
+  func testCommonReasonsReadAsSentences() {
+    XCTAssertEqual(activityText(on: true, why: "unlocked").text, "Turned on when you unlocked")
+    XCTAssertEqual(activityText(on: false, why: "locked").text, "Standby when you locked")
+    XCTAssertEqual(activityText(on: false, why: "sleep").text, "Standby when the Mac slept")
+  }
+  func testHeadsetNamesTheDevice() {
+    XCTAssertEqual(activityText(on: false, why: "output -> AirPods Pro").text, "Standby while AirPods Pro plays")
+    XCTAssertEqual(activityText(on: true, why: "headset gone").symbol, "headphones")
+  }
+  func testUnknownReasonsStillSaySomething() {
+    XCTAssertEqual(activityText(on: true, why: "KVM setting").text, "Turned on at your desk")
+    XCTAssertEqual(activityText(on: false, why: "reset behaviour").text, "Standby")
+  }
+}

@@ -555,7 +555,7 @@ func update(_ why: String, syncOff: Bool = false) {
     speakerPoweredOn()
     wantDefault = true
     standbyPending = false
-    if autoPower { powerOnSpeaker(force: why == "use speaker", gen: gen) }
+    if autoPower { powerOnSpeaker(force: why == "use speaker", gen: gen); noteActivity(on: true, why: why) }
   } else {
     log("OFF (\(why))")
     wantDefault = false
@@ -572,10 +572,12 @@ func update(_ why: String, syncOff: Bool = false) {
     else if deskSwitchedAway() {
       // The monitor switched the desk (and the KEF's USB) to another computer, which plays on it now.
       log("desk switched to another computer: speaker left on")
+      noteActivity("Left on for the other computer", symbol: "display.2")
       markHandedOver()
     }
-    else if syncOff { standbyUnlessBusy(attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
+    else if syncOff { noteActivity(on: false, why: why); standbyUnlessBusy(attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
     else {
+      noteActivity(on: false, why: why)
       standbyPending = true
       if why == "undocked" { watchForOtherComputer() }
       apiQueue.async {
