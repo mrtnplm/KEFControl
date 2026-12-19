@@ -62,6 +62,12 @@ The app lives only in the menu bar, with no Dock icon. It adds itself to **Open 
 
 > **"Apple could not verify KEFControl"?** Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once.
 
+### Updates
+
+From 1.4 on, KEFControl can update itself. On its second launch it asks once whether to check automatically (about once a day). When a new version is out, a small dot appears on the menu bar icon and the update waits at the bottom of the menu: read what's new, then **Install** and **Restart Now**. The speaker stays as it is while the app restarts. You can check by hand, or turn automatic checks off, in **Settings → About**.
+
+Updates use [Sparkle](https://sparkle-project.org). An update is installed only if it is signed with the project's update key and with the same Developer ID as the app you have.
+
 ## Monitor with a KVM switch
 
 Some monitors switch their USB hub between two computers along with the picture. If the speaker is plugged into that hub, it moves with it. Turn on **Settings → Shared monitor (KVM)** on **every Mac** connected to the monitor, and the speaker follows:
@@ -110,7 +116,7 @@ The widgets and Shortcuts actions don't talk to the speaker themselves. They ask
 
 On the audio side, it uses CoreAudio to choose the output device, hold the format and run a silent IOProc. It recognises displays by their EDID vendor, model and serial number.
 
-The settings are in the `com.mrtnplm.kefcontrol` defaults domain, and a log is at `~/Library/Application Support/KEFControl/log.txt`. You can open it from Settings. For a bug report, use **Copy diagnostics** (the stethoscope in Settings). It copies your settings and the recent log, with the speaker's name and address, display serials and your user and computer names removed.
+The settings are in the `com.mrtnplm.kefcontrol` defaults domain, and a log is at `~/Library/Application Support/KEFControl/log.txt`. You can open it from Settings. For a bug report, use **Copy diagnostics** in **Settings → About**. It copies your settings and the recent log, with the speaker's name and address, display serials and your user and computer names removed.
 
 ## Uninstall
 

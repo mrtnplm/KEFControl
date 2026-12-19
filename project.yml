@@ -6,6 +6,12 @@ options:
     macOS: "15.0"
   createIntermediateGroups: true
   generateEmptyDirectories: false
+packages:
+  # Updates: Sparkle checks appcast.xml (in this repo), verifies the EdDSA signature and the Developer ID,
+  # installs and relaunches. https://sparkle-project.org
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    majorVersion: 2.6.0
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -14,6 +20,8 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     DEAD_CODE_STRIPPING: YES
     KEF_APP_GROUP: "$(TeamIdentifierPrefix)com.mrtnplm.kefcontrol"
+    # Public half of the update signing key (the private half is in the release Mac's Keychain, account "kefcontrol").
+    SPARKLE_PUBLIC_KEY: "eLtt5OeYvV7FetfE7LNP+XxBPmpKZs3+O18446Red0w="
 targets:
   KEFControl:
     type: application
@@ -26,6 +34,7 @@ targets:
     dependencies:
       - target: KEFControlWidgets
         embed: true
+      - package: Sparkle
     info:
       path: build/gen/KEFControl-Info.plist
       properties:
@@ -41,6 +50,8 @@ targets:
         NSBonjourServices: [_kef-info._tcp]
         NSLocalNetworkUsageDescription: KEFControl talks to your KEF speaker on the local network to power it on and off.
         KEFAppGroup: "$(KEF_APP_GROUP)"
+        SUFeedURL: https://raw.githubusercontent.com/mrtnplm/KEFControl/main/appcast.xml
+        SUPublicEDKey: "$(SPARKLE_PUBLIC_KEY)"
     entitlements:
       path: build/gen/KEFControl.entitlements
       properties:
@@ -49,6 +60,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mrtnplm.kefcontrol
         PRODUCT_NAME: KEFControl
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]   # Sparkle.framework
   KEFControlWidgets:
     type: app-extension
     platform: macOS

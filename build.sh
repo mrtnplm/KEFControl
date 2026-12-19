@@ -59,6 +59,15 @@ sign() { # $1 = entitlements, $2 = bundle; shows codesign's own error and stops 
   fi
   echo "$out" | grep -v "replacing existing" || true
 }
+# Sparkle (updates): its XPC services are only for sandboxed apps, so they're left out. Its helpers are
+# signed with our identity, inside out, as https://sparkle-project.org/documentation/sandboxing/ describes.
+SPK="$APP/Contents/Frameworks/Sparkle.framework"
+if [[ -d "$SPK" ]]; then
+  rm -rf "$SPK/Versions/B/XPCServices" "$SPK/XPCServices"
+  for p in "$SPK/Versions/B/Autoupdate" "$SPK/Versions/B/Updater.app" "$SPK"; do
+    out=$(codesign -f -s "$SIGN_IDENTITY" --options runtime "${TS[@]}" "$p" 2>&1) || { echo "$out" >&2; echo "codesign failed: $p" >&2; exit 1; }
+  done
+fi
 sign build/gen/widgets.entitlements "$APP/Contents/PlugIns/KEFControlWidgets.appex"
 sign build/gen/app.entitlements "$APP"
 codesign --verify --deep --strict "$APP"
