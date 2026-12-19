@@ -74,12 +74,19 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
   private var cancelDownload: (() -> Void)?
   private var cancelCheck: (() -> Void)?
   private var loggedFeed: String?
+  /// scripts/test-update.sh: a local test feed AND updateTestAutoInstall. Then the app checks at launch and
+  /// clicks Install and Restart Now itself. Signatures are checked exactly as always.
+  private let autoInstallTest = !(prefs.string(forKey: "updateFeedURL") ?? "").isEmpty && prefs.bool(forKey: "updateTestAutoInstall")
 
   private override init() {
     super.init()
     updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
     guard !previewMode else { return }
     do { try updater.start() } catch { log("updates: Sparkle didn't start: \(error.localizedDescription)") }
+    if autoInstallTest {
+      log("updates: test mode: checking now and installing without asking")
+      updater.checkForUpdatesInBackground()
+    }
     ui { $0.lastChecked = self.updater.lastUpdateCheckDate }
   }
 
@@ -142,6 +149,7 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     // Already downloaded on an earlier run: straight to "ready".
     set(state.stage == .notDownloaded ? .available : .ready)
     log("update found: \(item.displayVersionString)")
+    if autoInstallTest { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.install() } }
   }
 
   func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}            // notes are embedded in the appcast
@@ -186,6 +194,8 @@ final class Updates: NSObject, SPUUserDriver, SPUUpdaterDelegate {
     choiceReply = reply
     set(.ready)
     ui { _ in Haptics.done() }
+    log("update downloaded and verified")
+    if autoInstallTest { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.install() } }
   }
 
   func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {

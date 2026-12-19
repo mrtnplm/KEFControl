@@ -4,10 +4,17 @@
 #   VERSION=1.0 scripts/release.sh              -> dist/KEFControl-1.0.dmg
 #   VERSION=1.0 scripts/release.sh --notarize   also notarize + staple the DMG (needs a notarytool
 #                                               keychain profile: NOTARY_PROFILE, default "kefcontrol")
+#
+# Then adds the release to appcast.xml (scripts/appcast.py), signed with the Sparkle key in the Keychain.
+# Publish in this order: the GitHub release with the DMG first, then push appcast.xml.
 set -euo pipefail
 cd "${0:A:h}/.."
 [[ -f local.env ]] && source local.env
+export PATH="$HOME/.local/bin:$PATH"   # dmgbuild from pipx
 : "${VERSION:?set VERSION, e.g. VERSION=1.0}"
+# The release notes come from CHANGELOG.md: fail now, not after the build, if they aren't dated yet.
+# RELEASE_TEST=1 (scripts/test-update.sh): only the DMG; no notes check, no feed.
+[[ -z "${RELEASE_TEST:-}" ]] && python3 scripts/appcast.py "$VERSION" --check
 [[ "${SIGN_IDENTITY:--}" == "-" ]] && { echo "Set SIGN_IDENTITY (Developer ID Application) for a release"; exit 1; }
 VERSION=$VERSION ./build.sh
 codesign --verify --deep --strict build/KEFControl.app
@@ -38,5 +45,15 @@ echo "DMG app signature ok"
 if [[ "${1:-}" == "--notarize" ]]; then
   xcrun notarytool submit "$DMG" --keychain-profile "${NOTARY_PROFILE:-kefcontrol}" --wait
   xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
 fi
-shasum -a 256 "$DMG"
+
+[[ -n "${RELEASE_TEST:-}" ]] && exit 0
+# Sign the final DMG (after stapling, which changes it) and add it to the feed.
+python3 scripts/appcast.py "$VERSION" "$DMG" build/KEFControl.app
+SHA=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+echo
+echo "SHA-256 $SHA"
+echo "Next:"
+echo "  1. gh release create v$VERSION $DMG --title \"KEFControl $VERSION\" --notes-file <notes with the SHA-256>"
+echo "  2. git add appcast.xml && git commit -m \"Appcast: $VERSION\" && git push   (only after step 1)"
