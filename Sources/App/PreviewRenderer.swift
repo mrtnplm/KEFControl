@@ -30,19 +30,21 @@ func renderPreviews(to dir: String) {
     if let n = prefs.string(forKey: "previewName") { model.name = n }   // README screenshots: -previewName "KEF LSX II"
     discovery.scan()
     try? await Task.sleep(nanoseconds: 6_500_000_000)
-    await shot(MainView(model: model) {}, "main-light.png", dark: false)
+    model.activity = [ActivityItem(text: "Turned on when you unlocked", symbol: "lock.open", date: Date().addingTimeInterval(-300))]
+    await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "main-light.png", dark: false)
+    await shot(MainView(model: model, discovery: discovery, previewTips: true) {}, "main-tips.png", dark: false)
     for (t, suffix) in [(SettingsTab.speaker, ""), (.behaviour, "-behaviour"), (.about, "-about")] {
       await shot(SettingsView(model: model, discovery: discovery, previewTab: t) {}, "settings\(suffix)-light.png", dark: false)
       await shot(SettingsView(model: model, discovery: discovery, previewTab: t) {}, "settings\(suffix)-dark.png", dark: true)
     }
-    await shot(MainView(model: model) {}, "main-dark.png", dark: true)
+    await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "main-dark.png", dark: true)
     if let t = model.tune {
       await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Treble"), "tune-treble.png", dark: false)
       await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Desk"), "tune-desk-dark.png", dark: true)
       await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Bass"), "tune-bass.png", dark: false)
     }
     model.source = "standby"; model.handedOff = true; model.handoffTarget = "AirPods Pro"
-    await shot(MainView(model: model) {}, "standby-light.png", dark: false)
+    await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "standby-light.png", dark: false)
     // The update card, in each state (release notes from the changelog's 1.3 section).
     let um = Updates.shared.model
     let md = (try? String(contentsOfFile: "CHANGELOG.md", encoding: .utf8))?.components(separatedBy: "\n## ").dropFirst().first ?? ""
@@ -59,7 +61,7 @@ func renderPreviews(to dir: String) {
       await shot(UpdateCard(m: um, notesOpen: open), file, dark: dark)
     }
     um.phase = .available
-    await shot(MainView(model: model) {}, "main-update.png", dark: false)
+    await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "main-update.png", dark: false)
     um.phase = .upToDate; um.lastChecked = Date()
     await shot(UpdatesSettings(m: um), "settings-updates.png", dark: false)
     um.phase = .available
@@ -88,7 +90,7 @@ func renderPreviews(to dir: String) {
       try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name))
     }
     model.handedOff = false; model.away = true
-    await shot(MainView(model: model) {}, "away-light.png", dark: false)
+    await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "away-light.png", dark: false)
     model.away = false
     exit(0)
   }

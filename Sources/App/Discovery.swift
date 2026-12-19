@@ -87,3 +87,24 @@ final class Discovery: NSObject, ObservableObject, NetServiceBrowserDelegate, Ne
     }
   }
 }
+
+/// Make `h` the speaker KEFControl controls (Settings, or the menu's first-run list). The one before goes to
+/// standby, unless someone is using it on another source. A single KEF audio device is picked along with it.
+@MainActor func selectSpeaker(_ h: String, label: String, discovery: Discovery, model: SpeakerModel) {
+  let old = host
+  guard h != old else { return }
+  if !old.isEmpty, active, autoPower {
+    Task {
+      if (await KEF.get("settings:/kef/play/physicalSource", at: old) as? String) == "usb",
+         await KEF.set("settings:/kef/play/physicalSource", "kefPhysicalSource", "standby", at: old) {
+        log("previous speaker \(old) -> standby")
+      }
+    }
+  }
+  prefs.set(h, forKey: "speakerHost")
+  prefs.set(label, forKey: "speakerLabel")
+  let kefs = discovery.outputs.filter { $0.maker.uppercased().contains("KEF") }
+  if kefs.count == 1 { prefs.set(kefs[0].name, forKey: "audioDevice") }
+  identityChanged("speaker")
+  model.reset()
+}

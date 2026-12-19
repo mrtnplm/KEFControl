@@ -25,7 +25,7 @@ struct ControllerView: View {
       if showSettings {
         SettingsView(model: model, discovery: discovery) { go(false) }.modifier(FadeIn())
       } else {
-        MainView(model: model) { go(true) }.modifier(FadeIn())
+        MainView(model: model, discovery: discovery) { go(true) }.modifier(FadeIn())
       }
     }
     .padding(12)
@@ -84,6 +84,13 @@ struct PowerButton: View {
 
 struct MainView: View {
   @ObservedObject var model: SpeakerModel
+  @ObservedObject var discovery: Discovery
+  @AppStorage("tipsSeen", store: prefs) var tipsSeen = false
+  @AppStorage("speakerHost", store: prefs) var speakerHost = ""   // redraws when a speaker is chosen here
+  @State private var retrying = false
+  /// Preview renders choose whether the one-time tips show, without touching the saved choice.
+  var previewTips: Bool? = nil
+  var showsTips: Bool { (previewTips ?? !tipsSeen) && !speakerHost.isEmpty && model.isOn }
   @AppStorage("startVolume", store: prefs) var startVolume = 50   // the tick on the volume slider
   @ObservedObject var updates = Updates.shared.model
   let openSettings: () -> Void
@@ -127,8 +134,13 @@ struct MainView: View {
       if model.away {
         awayPanel.panelTransition()
       } else {
-      if host.isEmpty || (model.loaded && !model.reachable && !model.busy) {
+      if speakerHost.isEmpty {
+        setupPanel.panelTransition()
+      } else if model.loaded && !model.reachable && !model.busy {
         notFoundPanel.panelTransition()
+      }
+      if showsTips {
+        tipsCard.panelTransition()
       }
       if showsStandbyPanel {
         standbyPanel.panelTransition()
@@ -155,6 +167,9 @@ struct MainView: View {
     .animation(.snappy(duration: 0.3), value: model.isOn)
     .animation(.snappy(duration: 0.3), value: model.reachable)
     .animation(.snappy(duration: 0.3), value: model.handedOff)
+    .animation(.snappy(duration: 0.3), value: speakerHost)
+    .animation(.snappy(duration: 0.3), value: tipsSeen)
+    .animation(.snappy(duration: 0.3), value: discovery.speakers)
   }
 
   /// Keys while the menu is open: ↑ ↓ volume, M mute (only while on, from anywhere on the page).
@@ -270,21 +285,118 @@ struct MainView: View {
     .onScrollSteps { steps in nudgeVolume(steps) }
   }
 
+  /// The speaker doesn't answer: what to check, and a way to try again right here.
   var notFoundPanel: some View {
-    HStack(spacing: 10) {
-      Image(systemName: host.isEmpty ? "hifispeaker.badge.plus" : "wifi.exclamationmark")
-        .font(.system(size: 18)).foregroundStyle(.secondary).frame(width: 28)
-        .symbolEffect(.pulse, isActive: !host.isEmpty && !reduceMotion)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(host.isEmpty ? "Choose your speaker" : "Can't reach the speaker").font(.system(size: 12, weight: .medium))
-        Text(host.isEmpty ? "Pick a KEF on this network in Settings." : "Check it has power and is on this network.")
-          .font(.system(size: 11)).foregroundStyle(.secondary)
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Image(systemName: "wifi.exclamationmark")
+          .font(.system(size: 18)).foregroundStyle(.secondary).frame(width: 28)
+          .symbolEffect(.pulse, isActive: !reduceMotion)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Can't reach the speaker").font(.system(size: 12, weight: .medium))
+          Text("Check that it has power and is on the same network as this Mac.")
+            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        Spacer(minLength: 0)
       }
-      Spacer()
-      Button("Settings", action: openSettings).controlSize(.small)
+      HStack(spacing: 8) {
+        Spacer()
+        Button("Settings", action: openSettings).controlSize(.small)
+        Button {
+          retrying = true
+          Task { await model.refresh(); try? await Task.sleep(nanoseconds: 400_000_000); retrying = false }
+        } label: {
+          HStack(spacing: 5) {
+            Image(systemName: "arrow.clockwise")
+              .symbolEffect(.rotate, options: .repeat(.continuous), isActive: retrying && !reduceMotion)
+            Text("Try Again")
+          }
+        }
+        .controlSize(.small).buttonStyle(.borderedProminent).disabled(retrying)
+        .keyboardShortcut(.defaultAction)
+      }
     }
     .padding(12)
     .cardBackground()
+  }
+
+  /// First run: the speakers on this network, right here. One click and it's set up.
+  var setupPanel: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        Image(systemName: "hifispeaker.badge.plus")
+          .font(.system(size: 18)).foregroundStyle(Color.accentColor).frame(width: 28)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Choose your speaker").font(.system(size: 12, weight: .medium))
+          Text("KEF speakers on this network:").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 0)
+        if discovery.searching { ProgressView().controlSize(.small) }
+      }
+      if discovery.speakers.isEmpty {
+        HStack(spacing: 8) {
+          Text(discovery.searching ? "Looking…" : "None found. Is the speaker on and on this network?")
+            .font(.system(size: 11)).foregroundStyle(.secondary).contentTransition(.opacity)
+          Spacer(minLength: 0)
+          if !discovery.searching {
+            Button("Search Again") { discovery.scan() }.controlSize(.small)
+          }
+        }
+        .padding(.leading, 38)
+      } else {
+        VStack(spacing: 2) {
+          ForEach(discovery.speakers) { s in
+            Button {
+              Haptics.done()
+              selectSpeaker(s.host, label: s.label, discovery: discovery, model: model)
+            } label: {
+              HStack(spacing: 10) {
+                IconTile(symbol: "hifispeaker.fill", color: .accentColor, size: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                  Text(s.label).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                  Text(s.model).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text("Use").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Color.accentColor)
+              }
+              .padding(.horizontal, 8).padding(.vertical, 6)
+              .hoverBackground(radius: 8)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScale())
+            .accessibilityLabel("Use \(s.label), \(s.model)")
+            .transition(.opacity)
+          }
+        }
+      }
+    }
+    .padding(12)
+    .cardBackground()
+    .onAppear { if discovery.speakers.isEmpty && !discovery.searching { discovery.scan() } }
+  }
+
+  /// Once, after setup: what KEFControl now does by itself, and where the quick controls are.
+  var tipsCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("KEFControl takes care of the speaker").font(.system(size: 12.5, weight: .semibold))
+      VStack(alignment: .leading, spacing: 8) {
+        tip("lock.open", "On when you unlock, standby when you lock or the Mac sleeps.")
+        if handoffEnabled { tip("headphones", "Pauses while a headset is the Mac's output.") }
+        tip("cursorarrow.click.2", "Right-click the menu bar icon for quick controls. Scroll on it for volume.")
+      }
+      HStack {
+        Spacer()
+        Button("Got It") { tipsSeen = true }.controlSize(.small).buttonStyle(.borderedProminent)
+      }
+    }
+    .padding(12)
+    .cardBackground(tint: .accentColor)
+  }
+  func tip(_ symbol: String, _ text: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.accentColor).frame(width: 18)
+      Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
   }
 
   var standbyPanel: some View {
@@ -361,6 +473,14 @@ struct MainView: View {
 
   var audioCard: some View {
     Card(title: "Audio") {
+      if model.source != "usb" {
+        // Playing from something else: say so, and offer the way back in one click.
+        SettingRow(symbol: sources.first { $0.id == model.source }?.icon ?? "hifispeaker", color: .gray,
+                   title: "Playing from \(sourceLabel)", detail: "Sound from this Mac isn't playing") {
+          Button("Use This Mac") { Haptics.tick(); model.setSource("usb") }
+            .controlSize(.small).disabled(model.pendingSource != nil)
+        }
+      }
       if model.source == "usb" {
         SettingRow(symbol: "waveform", color: .blue, title: "Signal from this Mac",
                    detail: formatIsLocked ? (lockFormat ? "Locked · apps can't change the rate" : "Clean 24-bit stream") : "An app changed the format") {
@@ -387,23 +507,38 @@ struct MainView: View {
     }
   }
 
+  /// Left: what KEFControl last did by itself and when ("Turned on when you unlocked · 2 min ago"), so the
+  /// automatic switching is never a mystery. Before anything happened: the keep-alive state.
   var footer: some View {
     HStack(spacing: 6) {
-      if model.streaming { StatusDot(color: .green, pulsing: true) }
-      else { Image(systemName: "moon.zzz").font(.system(size: 10)).foregroundStyle(.secondary) }
-      Text(model.streaming ? "Keep-alive running" : (model.isOn ? "Keep-alive off" : "Idle"))
-        .font(.system(size: 11)).foregroundStyle(.secondary).contentTransition(.opacity)
-      Spacer()
-      Button(action: openSettings) {
-        HStack(spacing: 5) {
-          Image(systemName: "gearshape")
-          Text("Settings")
+      if let a = model.activity.first, !model.away {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+          HStack(spacing: 5) {
+            Image(systemName: a.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+              .frame(width: 14)
+              .contentTransition(.symbolEffect(.replace))
+            Text("\(a.text) · \(agoText(a.date, now: ctx.date))")
+              .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+              .contentTransition(.opacity)
+          }
         }
-        .font(.system(size: 11.5)).padding(.horizontal, 10).padding(.vertical, 6)
+        .help(model.streaming ? "Keep-alive is running: the speaker gets silence when nothing plays, so it never crackles." : "")
+        .accessibilityElement(children: .combine)
+      } else {
+        if model.streaming { StatusDot(color: .green, pulsing: true) }
+        else { Image(systemName: "moon.zzz").font(.system(size: 10)).foregroundStyle(.secondary) }
+        Text(model.streaming ? "Keep-alive running" : (model.isOn ? "Keep-alive off" : "Idle"))
+          .font(.system(size: 11)).foregroundStyle(.secondary).contentTransition(.opacity)
+      }
+      Spacer(minLength: 4)
+      Button(action: openSettings) {
+        Image(systemName: "gearshape").font(.system(size: 13))
+          .frame(width: 28, height: 26)
         .hoverBackground(radius: 7)
       }
       .buttonStyle(PressScale())
       .help("Settings (⌘,)")
+      .accessibilityLabel("Settings")
     }
     .padding(.horizontal, 6)
   }

@@ -105,3 +105,31 @@ func scrollSteps(rest: inout CGFloat, deltaY: CGFloat, inverted: Bool, precise: 
   rest -= CGFloat(steps)
   return steps
 }
+
+// MARK: activity (the menu's "why" line and Settings → Recent activity)
+/// What the user reads after KEFControl switched the speaker by itself: the reason from update(), in words.
+/// Returns the sentence and an SF Symbol for it.
+func activityText(on: Bool, why: String) -> (text: String, symbol: String) {
+  if on {
+    switch why {
+    case "unlocked": return ("Turned on when you unlocked", "lock.open")
+    case "wake": return ("Turned on when the Mac woke", "sun.max")
+    case "start": return ("Turned on when KEFControl started", "power")
+    case "use speaker": return ("Turned on from the menu", "hifispeaker")
+    case "speaker chosen", "headset gone": return ("Back on after the headset", "headphones")
+    case "user switched in": return ("Turned on when you switched back", "person.crop.circle")
+    case "speaker", "audio device", "desk display": return ("Turned on for the new \(why)", "slider.horizontal.3")
+    default: return ("Turned on at your desk", "display")
+    }
+  }
+  if why.hasPrefix("output -> ") {
+    return ("Standby while \(why.dropFirst("output -> ".count)) plays", "headphones")
+  }
+  switch why {
+  case "locked": return ("Standby when you locked", "lock")
+  case "sleep": return ("Standby when the Mac slept", "moon")
+  case "user switched out": return ("Standby when you switched users", "person.crop.circle")
+  case "undocked", "poll": return ("Standby when you left the desk", "figure.walk")
+  default: return ("Standby", "moon")
+  }
+}

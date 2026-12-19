@@ -50,7 +50,10 @@ func usbRestartRecent() -> Bool { running || lastTry.map { Date().timeIntervalSi
 
 /// The KEF audio device is here (or we're not using the speaker): the episode is over.
 func usbChipHealthy() {
-  if tries > 0 && findDevice() != nil { log("speaker USB recovered after \(tries) restart\(tries == 1 ? "" : "s")") }
+  if tries > 0 && findDevice() != nil {
+    log("speaker USB recovered after \(tries) restart\(tries == 1 ? "" : "s")")
+    noteActivity("Repaired the speaker's USB connection", symbol: "wrench.and.screwdriver")
+  }
   tries = 0; gaveUp = false; stuckSince = nil; lastTry = nil; lastSkip = ""
   recheck?.cancel(); recheck = nil
 }

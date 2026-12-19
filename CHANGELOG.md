@@ -5,6 +5,11 @@
 KEFControl now looks and feels like it belongs on macOS Tahoe. The menu is one sheet of Liquid Glass, the controls are the system's own, and every small moment (power, a source switch, mute, an update) answers in place.
 
 ### New
+- **Set up from the menu.** The first time you open it, the menu lists the KEF speakers on your network. Click one and you're done, without a trip to Settings.
+- **See why the speaker did what it did.** The bottom of the menu says what KEFControl last did by itself, and when: "Turned on when you unlocked · 5 min ago", "Standby while AirPods Pro plays", "Turned back on after its auto-standby". **Settings → Behaviour → Recent activity** shows the last few.
+- **A short welcome** after setup explains what KEFControl does by itself and where the quick controls are. Click **Got It** and it doesn't come back.
+- **Playing from something else?** When the speaker is on Wi-Fi, Bluetooth, TV or Optical, the menu says so, with a **Use This Mac** button.
+- **Try Again** right in the menu when the speaker can't be reached.
 - **Liquid Glass.** On macOS 26 the menu is the system's glass, with the controls sitting right on it, like Control Center and the Sound menu. The power button is a glass button, and the volume bar that appears when you scroll on the menu bar icon is glass too. With **Reduce Transparency** on, and on macOS 15, the menu stays solid as before.
 - **The system's own sliders and switches.** The volume, volume at power-on and tuning sliders are now standard macOS sliders, with a tick where the speaker starts at power-on and the treble filling from 0 dB. You can use the arrow keys and VoiceOver, and they show a focus ring. Bass and the Settings tabs use the system's segmented control.
 - **Keys in the menu:** ↑ and ↓ change the volume, **M** mutes. You can also **scroll over the volume slider**, the same as on the menu bar icon.

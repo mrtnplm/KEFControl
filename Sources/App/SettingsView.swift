@@ -66,7 +66,7 @@ struct SettingsView: View {
       // while About is showing, so it doesn't make every tab taller.
       ZStack(alignment: .top) {
         pane(.speaker) { VStack(spacing: 12) { speakerGroup; soundGroup } }
-        pane(.behaviour) { VStack(spacing: 12) { powerGroup; handoffGroup } }
+        pane(.behaviour) { VStack(spacing: 12) { powerGroup; handoffGroup; activityGroup } }
         pane(.about) { VStack(spacing: 12) { UpdatesSettings(m: updates, showsCard: tab == .about); helpGroup } }
       }
     }
@@ -193,23 +193,7 @@ struct SettingsView: View {
 
   func chooseSpeaker(_ h: String) {
     guard h != speakerHost else { return }
-    // The speaker we were running goes to standby, unless someone is using it on another source.
-    let old = speakerHost
-    if !old.isEmpty, active, autoPower {
-      Task {
-        if (await KEF.get("settings:/kef/play/physicalSource", at: old) as? String) == "usb",
-           await KEF.set("settings:/kef/play/physicalSource", "kefPhysicalSource", "standby", at: old) {
-          log("previous speaker \(old) -> standby")
-        }
-      }
-    }
-    speakerHost = h
-    speakerLabel = discovery.speakers.first { $0.host == h }?.label ?? h
-    // A KEF that is on usually shows as a USB device with "KEF" as maker: pick it if exactly one.
-    let kefs = discovery.outputs.filter { $0.maker.uppercased().contains("KEF") }
-    if kefs.count == 1 { audioDevice = kefs[0].name }
-    identityChanged("speaker")
-    model.reset()
+    selectSpeaker(h, label: discovery.speakers.first { $0.host == h }?.label ?? h, discovery: discovery, model: model)
     checkSpeaker()
     saved("Now controlling \(speakerLabel)")
   }
@@ -346,6 +330,34 @@ struct SettingsView: View {
       }
       if !launchAgentInstalled { loginRow }
     }
+  }
+
+  // MARK: Behaviour pane: what happened
+  /// The last few things KEFControl did by itself, so the automatic switching can always be explained.
+  /// Three at most: this pane must not become the tallest (all tabs share its height).
+  var activityGroup: some View {
+    SettingsGroup(title: "Recent activity") {
+      if model.activity.isEmpty {
+        Text("Nothing yet. KEFControl lists here what it does by itself, and why.")
+          .font(.system(size: 11)).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 10).padding(.vertical, 9)
+      } else {
+        ForEach(model.activity.prefix(3)) { a in
+          TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            HStack(spacing: 10) {
+              Image(systemName: a.symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 20)
+              Text(a.text).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+              Spacer(minLength: 6)
+              Text(agoText(a.date, now: ctx.date)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+          }
+          .accessibilityElement(children: .combine)
+        }
+      }
+    }
+    .animation(.snappy, value: model.activity)
   }
 
   // MARK: About pane: help

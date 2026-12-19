@@ -47,6 +47,8 @@ final class SpeakerModel: ObservableObject {
   @Published var pendingSource: String?     // optimistic source selection
   /// A short message in the header after something didn't work ("Couldn't switch to TV"), cleared after a few seconds.
   @Published var notice: String?
+  /// What KEFControl last did by itself, newest first (see Activity.swift).
+  @Published var activity: [ActivityItem] = []
   /// Per source: how often a switch to it failed (its icon shakes) or was confirmed (one bounce). Counters per
   /// source, so a symbol effect fires on that icon only.
   @Published var sourceFailures: [String: Int] = [:]
