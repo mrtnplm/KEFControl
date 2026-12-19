@@ -58,6 +58,13 @@ func kefAppeared(_ dev: AudioObjectID) {
   watchVolume(dev)
 }
 
+/// The KEF's device vanished: drop its listener (see reconcile).
+func kefDeviceGone() {
+  guard let l = volListener else { return }
+  var a = volumeAddr(); AudioObjectRemovePropertyListenerBlock(l.dev, &a, DispatchQueue.main, l.block)
+  volListener = nil
+}
+
 private func watchVolume(_ dev: AudioObjectID) {
   if let l = volListener {
     if l.dev == dev { return }

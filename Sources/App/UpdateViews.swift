@@ -249,9 +249,13 @@ struct UpdatesSettings: View {
         SRow(symbol: "arrow.triangle.2.circlepath", color: .blue, title: "Check automatically",
              subtitle: "About once a day, from GitHub") {
           MiniSwitch(isOn: $automatic).onChange(of: automatic) {
+            guard Updates.shared.updater.automaticallyChecksForUpdates != automatic else { return }
             Updates.shared.updater.automaticallyChecksForUpdates = automatic
             log("settings: automatic update checks \(automatic ? "on" : "off")")
           }
+          // The first-run question (or Sparkle) may change it meanwhile.
+          .onChange(of: m.phase) { automatic = Updates.shared.updater.automaticallyChecksForUpdates }
+          .onAppear { automatic = Updates.shared.updater.automaticallyChecksForUpdates }
         }
       }
     }
