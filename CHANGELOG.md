@@ -2,38 +2,49 @@
 
 ## 1.6 (unreleased)
 
-KEFControl now looks and feels like it belongs on macOS Tahoe. The menu is one sheet of Liquid Glass, the controls are the system's own, and every small moment (power, a source switch, mute, an update) answers in place.
+The biggest update yet, and all about how KEFControl looks and feels. On macOS Tahoe the menu is now made of Liquid Glass and sits alongside Control Center and the Sound menu. The controls are the system's own, so the keyboard and VoiceOver work everywhere. KEFControl now also explains itself: it tells you what it did and why, sets itself up in one click, and puts the speaker's sound a click away.
 
-### New
-- **Set up from the menu.** The first time you open it, the menu lists the KEF speakers on your network. Click one and you're done, without a trip to Settings.
-- **See why the speaker did what it did.** The bottom of the menu says what KEFControl last did by itself, and when: "Turned on when you unlocked · 5 min ago", "Standby while AirPods Pro plays", "Turned back on after its auto-standby". **Settings → Behaviour → Recent activity** shows the last few.
-- **A short welcome** after setup explains what KEFControl does by itself and where the quick controls are. Click **Got It** and it doesn't come back.
-- **Playing from something else?** When the speaker is on Wi-Fi, Bluetooth, TV or Optical, the menu says so, with a **Use This Mac** button.
-- **Placement presets for the sound.** Above the tuning tiles: **Stand**, **Desk** and **Wall** set the speaker's desk and wall compensation in one click, keeping the dB you fine-tuned. **Night** plays less deep bass for late hours or thin walls. Changed your mind? **Undo** appears for a few seconds.
-- **Volume keys can control the speaker** (Settings → Speaker, off by default). While the speaker is the Mac's output, the keyboard's volume and mute keys set the speaker's own volume and show the small volume bar under the menu bar icon. ⌥⇧ gives finer steps. A headset or any other output keeps the keys as usual. macOS asks once for Accessibility permission.
-- **Try Again** right in the menu when the speaker can't be reached.
-- **Liquid Glass.** On macOS 26 the menu is the system's glass, with the controls sitting right on it, like Control Center and the Sound menu. The power button is a glass button, and the volume bar that appears when you scroll on the menu bar icon is glass too. With **Reduce Transparency** on, and on macOS 15, the menu stays solid as before.
-- **The system's own sliders and switches.** The volume, volume at power-on and tuning sliders are now standard macOS sliders, with a tick where the speaker starts at power-on and the treble filling from 0 dB. You can use the arrow keys and VoiceOver, and they show a focus ring. Bass and the Settings tabs use the system's segmented control.
-- **Keys in the menu:** ↑ and ↓ change the volume, **M** mutes. You can also **scroll over the volume slider**, the same as on the menu bar icon.
-- **A source that doesn't switch says so.** The highlight slides back, the icon shakes, and the header says "Couldn't switch to TV" for a moment. The same goes for a tuning change the speaker didn't take. A switch that works gives the new icon one small bounce once the speaker confirms it.
-- **Reset for treble.** A Reset button appears next to the value when treble isn't at 0 dB. This replaces the hidden double-click.
-- **Right-click menu** with symbols and section headers, like the system menus on macOS 26.
+### Made for macOS Tahoe
+- **Liquid Glass.** On macOS 26 the whole menu is one sheet of the system's glass, with the controls right on it, like Control Center. The power button is a glass button, and the volume bar that appears when you scroll on the menu bar icon is glass too. On macOS 15, or with **Reduce Transparency** on, the menu stays solid as before.
+- **The system's own controls.** The volume and tuning sliders are now standard macOS sliders. The volume slider has a tick where the speaker starts at power-on, and treble fills out from 0 dB. Bass and the Settings tabs use the system's segmented control. That means arrow keys, focus rings and VoiceOver everywhere, and the new Tahoe look.
+- **A right-click menu that matches the system.** Every item has a symbol, the sources sit under a section header, and the speaker's name heads the menu.
 
-### Improved
-- **Calmer motion.** Buttons no longer grow or spin under the pointer, presses no longer bounce, and panels fade in softly instead of sliding. **Reduce Motion** turns the remaining movement into plain fades.
-- **One power button at a time.** In standby only the big **Use speaker** button shows.
-- **Standby is gray, not orange.** Orange now means something needs a look, and red means the speaker can't be reached.
-- **Feedback where you're looking.** **Copy diagnostics** turns into "Copied ✓". Mute bounces its symbol and grays the volume bar instead of fading it. "Connecting…" has a living ellipsis. The check marks for "Ready" and "Up to date" now actually animate (they never did).
-- **Haptics come at the click,** not when the speaker answers seconds later, and not for the widget, Shortcuts or the hotkey.
-- **Easier to read.** No text smaller than 10 pt, informative text is no longer faint, and the release notes no longer fade out their last line.
-- **Increase Contrast** gives the cards a proper edge.
-- **Settings:** a waiting update no longer makes every tab taller, and the refresh button is easier to hit.
-- **Widget:** follows the tinted and clear desktop looks. It uses your accent colour, has larger text, and shows "Open KEFControl" instead of dead buttons when the app isn't running.
-- **The menu bar icon** dims only when you're away from the desk, not in standby (the outline already shows that).
-- **VoiceOver** says which source and which tuning tile are selected, and labels the refresh and stop-download buttons.
+### Know what it's doing
+- **See why the speaker did what it did.** The bottom of the menu says what KEFControl last did by itself, and when: "Turned on when you unlocked · 5 min ago", "Standby while AirPods Pro plays", "Turned back on after its auto-standby". **Settings → Behaviour → Recent activity** shows the last few. The automatic switching is never a mystery.
+- **A source that doesn't switch says so.** The highlight slides back, the icon gives a small shake, and the header says "Couldn't switch to TV". The same goes for a tuning change the speaker didn't take. When a switch works, the new source's icon gives one small bounce once the speaker confirms it.
+- **Playing from something else?** When the speaker is on Wi-Fi, Bluetooth, TV or Optical, the menu says so, with a **Use This Mac** button to bring it back.
+- **Try Again** right in the menu when the speaker can't be reached, with what to check.
+
+### Easier from the start
+- **Set up in one click.** The first time you open the menu, it lists the KEF speakers on your network. Click one and you're done, without a trip to Settings.
+- **A short welcome** explains what KEFControl does by itself and where the quick controls are. Click **Got It** and it doesn't come back.
+
+### Your sound, faster
+- **Placement presets.** Above the tuning tiles, **Stand**, **Desk** and **Wall** set the speaker's desk and wall compensation in one click. They keep the dB you fine-tuned. **Night** plays less deep bass for late hours or thin walls. Changed your mind? **Undo** stays for a few seconds.
+- **Reset for treble.** A **Reset** button appears next to the value whenever treble isn't at 0 dB. It replaces the hidden double-click.
+- **Volume keys can control the speaker** (Settings → Speaker, off until you turn it on). While the speaker is the Mac's output, the keyboard's volume and mute keys set the speaker's own volume and show the volume bar under the menu bar icon. Hold ⌥⇧ for finer steps. A headset or any other output keeps the keys as usual. macOS asks once for Accessibility permission.
+- **Keys and scrolling in the menu.** **↑** and **↓** change the volume and **M** mutes. Scroll over the volume slider to change the volume, the same as on the menu bar icon.
+
+### Feels right
+- **Calmer motion.** Buttons no longer grow or spin under the pointer, and presses don't bounce. Panels fade in softly instead of sliding. The speaker symbol breathes while it wakes up.
+- **Feedback where you're looking.** **Copy diagnostics** turns into "Copied ✓" on the button itself. Mute bounces its symbol and turns the volume bar gray, as Control Center does. "Connecting…" gets a living ellipsis. The "Ready to update" seal draws itself in and "Up to date" gives a small bounce (before, neither moved).
+- **Haptics when you click,** not seconds later when the speaker answers. The widget, Shortcuts and the hotkey no longer tap your trackpad.
+- **One power button at a time.** In standby, only the big **Use speaker** button shows.
+- **Colours that mean something.** Standby is gray, not orange. Orange now means something needs a look, and red means the speaker can't be reached.
+
+### Easier for everyone
+- **Reduce Motion** turns the remaining movement into plain fades. **Increase Contrast** gives cards a clear edge. **Reduce Transparency** keeps the menu solid.
+- **Easier to read.** No text is smaller than 10 pt, and information is no longer printed in faint gray. The release notes no longer fade out their last line.
+- **VoiceOver** says which source and which tuning tile are selected, reads the tuning values in dB, and labels the refresh, stop-download and settings buttons.
+- **Bigger targets** for mute, refresh and Settings.
+
+### Widget and menu bar
+- **The widget follows the tinted and clear desktop looks** in macOS 26 and uses your accent colour. Its text is larger, and it shows "Open KEFControl" instead of dead buttons when the app isn't running.
+- **The menu bar icon** dims only when you're away from the desk. In standby it's simply the outline, as before, no longer grayed out as if unavailable.
+- **Settings stays compact.** A waiting update no longer makes every tab taller.
 
 ### Fixed
-- **The volume thumb now stays under the pointer** (macOS 15). It drifted up to half its width toward the ends, and the power-on tick moved a pixel when you touched the slider.
+- **The volume thumb stays under the pointer** (macOS 15). It used to drift by up to half its width toward the ends, and the power-on tick shifted when you touched the slider.
 
 ## 1.5 (2026-12-19)
 
