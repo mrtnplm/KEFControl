@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 (2026-12-19)
+
+### Fixed
+- **Settings no longer jumps around.** Switching tabs used to resize the menu and slide the page sideways, and the tab icons bounced. Now every tab has the same height, so the menu stays still, and the page simply fades to the next tab.
+
 ## 1.4 (2026-12-19)
 
 ### New
