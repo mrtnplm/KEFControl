@@ -80,6 +80,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
       }
     }
     Hotkey.apply()
+    VolumeKeys.apply()
     rescheduleTimer()
     _ = Updates.shared   // starts Sparkle's schedule (asks about automatic checks on the second launch)
     // A second launch (e.g. from Finder, when the icon was dragged out of the menu bar) asks us to show up.
@@ -282,6 +283,19 @@ final class MenuBar: NSObject, NSPopoverDelegate {
     guard v != model.volume else { return }
     model.setVolume(v)
     VolumeHUD.shared.show(v, max: Int(model.maxVolume), muted: model.muted, under: item.button)
+  }
+
+  // MARK: volume keys (VolumeKeys.swift)
+  /// Whether the keys are ours right now: the speaker is on, here, on USB and not mid power change.
+  func volumeKeysApply() -> Bool { inUse && !model.away && model.isOn && model.source == "usb" && !model.busy }
+  func keyVolume(_ by: Int) {
+    let v = max(0, min(Int(model.maxVolume), model.volume + by))
+    if v != model.volume { model.setVolume(v) }
+    VolumeHUD.shared.show(v, max: Int(model.maxVolume), muted: false, under: item.button)
+  }
+  func keyMute() {
+    model.setMuted(!model.muted)
+    VolumeHUD.shared.show(model.volume, max: Int(model.maxVolume), muted: model.muted, under: item.button)
   }
 
   /// Open the menu (an update asks for attention, or a second launch).

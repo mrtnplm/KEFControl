@@ -13,15 +13,86 @@ func dbText(_ v: Double) -> String {
   return String(format: "%+g dB", v).replacingOccurrences(of: "-", with: "−")
 }
 
-/// Four tiles (Desk · Wall · Bass · Treble). Clicking one opens its editor underneath.
+/// Where the speaker stands: the presets above the tiles. They set the desk and wall compensation on or
+/// off and keep the dB you fine-tuned (or start at −3 dB), so a preset never throws your tuning away.
+enum Placement: String, CaseIterable {
+  case stand, desk, wall
+  var title: String { switch self { case .stand: "Stand"; case .desk: "Desk"; case .wall: "Wall" } }
+  var symbol: String { switch self { case .stand: "hifispeaker"; case .desk: "rectangle.split.3x1"; case .wall: "square.split.bottomrightquarter" } }
+  var help: String {
+    switch self {
+    case .stand: return "On stands or a shelf with space around it: no compensation"
+    case .desk: return "On a desk: trims the bass boost the desk adds"
+    case .wall: return "Close to a wall: trims the bass boost the wall adds"
+    }
+  }
+  /// nil when desk and wall are both on (that's custom).
+  static func of(_ t: SpeakerModel.Tune) -> Placement? {
+    switch (t.deskMode, t.wallMode) {
+    case (false, false): return .stand
+    case (true, false): return .desk
+    case (false, true): return .wall
+    default: return nil
+    }
+  }
+  func apply(to t: SpeakerModel.Tune) -> SpeakerModel.Tune {
+    var n = t
+    n.deskMode = self == .desk; n.wallMode = self == .wall
+    if n.deskMode && n.desk == 0 { n.desk = -3 }
+    if n.wallMode && n.wall == 0 { n.wall = -3 }
+    return n
+  }
+}
+
+/// Placement presets and Night, then four tiles (Desk · Wall · Bass · Treble). Clicking a tile opens its
+/// editor underneath. A preset can be undone for a few seconds.
 struct TuningPanel: View {
   let tune: SpeakerModel.Tune
   let onChange: (SpeakerModel.Tune) -> Void
   @State var selected: String? = nil
+  @State private var undo: (tune: SpeakerModel.Tune, what: String, id: Int)?
+  @State private var undoID = 0
   @Namespace private var ns
+
+  /// Apply a preset and offer to take it back.
+  func applyPreset(_ t: SpeakerModel.Tune, _ what: String) {
+    guard t != tune else { return }
+    Haptics.tick()
+    undoID += 1
+    let id = undoID
+    undo = (tune, what, id)
+    onChange(t)
+    Task { try? await Task.sleep(nanoseconds: 6_000_000_000); if undo?.id == id { withAnimation(.snappy) { undo = nil } } }
+  }
+
+  var presets: some View {
+    HStack(spacing: 8) {
+      Picker("Placement", selection: Binding<Placement?>(get: { Placement.of(tune) }, set: { p in
+        if let p { applyPreset(p.apply(to: tune), "\(p.title) placement") }
+      })) {
+        ForEach(Placement.allCases, id: \.self) { p in
+          Text(p.title).tag(Optional(p)).help(p.help)
+        }
+      }
+      .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+      .fixedSize()
+      .help("Where the speaker stands. Desk and Wall keep the dB you set in their tiles.")
+      Spacer(minLength: 4)
+      // Night: less deep bass, for late hours or thin walls. Bass is the only thing it changes.
+      Toggle(isOn: Binding(get: { tune.bass == "less" }, set: { on in
+        var t = tune; t.bass = on ? "less" : "standard"; applyPreset(t, on ? "Night" : "Night off")
+      })) {
+        Label("Night", systemImage: tune.bass == "less" ? "moon.fill" : "moon")
+          .contentTransition(.symbolEffect(.replace))
+      }
+      .toggleStyle(.button).controlSize(.small)
+      .help("Night: less deep bass, for late hours or thin walls")
+    }
+  }
 
   var body: some View {
     VStack(spacing: 8) {
+      presets
       HStack(spacing: 6) {
         tile("Desk", "rectangle.split.3x1", tune.deskMode ? dbText(tune.desk) : "Off", active: tune.deskMode)
         tile("Wall", "square.split.bottomrightquarter", tune.wallMode ? dbText(tune.wall) : "Off", active: tune.wallMode)
@@ -34,13 +105,23 @@ struct TuningPanel: View {
           .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
           .transition(.opacity)
           .id(selected)
+      } else if let u = undo {
+        HStack(spacing: 6) {
+          Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+          Text(u.what).font(.system(size: 11)).foregroundStyle(.secondary)
+          Button("Undo") { Haptics.tick(); onChange(u.tune); withAnimation(.snappy) { undo = nil } }
+            .buttonStyle(.borderless).controlSize(.small).font(.system(size: 11, weight: .medium))
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .transition(.opacity)
       } else {
-        Text("Click a tile to adjust · saved on the speaker").font(.system(size: 10.5)).foregroundStyle(.secondary)
+        Text("Click a tile to fine-tune · saved on the speaker").font(.system(size: 10.5)).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .transition(.opacity)
       }
     }
     .animation(.snappy(duration: 0.25), value: selected)
+    .animation(.snappy(duration: 0.25), value: undo?.id)
   }
 
   func tile(_ id: String, _ icon: String, _ value: String, active: Bool) -> some View {

@@ -30,6 +30,8 @@ struct SettingsView: View {
   @AppStorage("lockFormat", store: prefs) var lockFormatPref = true
   @AppStorage("hotkey", store: prefs) private var hotkeyPref = true
   @AppStorage("startVolume", store: prefs) var startVolumePref = 50
+  @AppStorage("volumeKeys", store: prefs) private var volumeKeysPref = false
+  @State private var keysTrusted = VolumeKeys.trusted
   @State var handoffList: [String] = handoffDevices
   @State private var chooseHeadsets = false
   @State private var toast: String?
@@ -270,7 +272,7 @@ struct SettingsView: View {
   var tabBar: some View {
     Picker("Settings section", selection: Binding(get: { tab }, set: { t in withAnimation(.easeInOut(duration: 0.18)) { tabPref = t.rawValue } })) {
       ForEach(SettingsTab.allCases, id: \.self) { t in
-        Label(t.title, systemImage: t.symbol).tag(t)
+        Text(t.title).tag(t)
       }
     }
     .pickerStyle(.segmented)
@@ -299,6 +301,26 @@ struct SettingsView: View {
   var soundGroup: some View {
     SettingsGroup(title: "Sound") {
       levelRow
+      SRow(symbol: "keyboard", color: .gray, title: "Volume keys control the speaker",
+           subtitle: !volumeKeysPref ? "Off: the keys set the Mac's volume"
+             : keysTrusted ? "While the speaker is the Mac's output" : "Allow KEFControl in Accessibility",
+           dot: volumeKeysPref && !keysTrusted ? .orange : nil) {
+        HStack(spacing: 6) {
+          if volumeKeysPref && !keysTrusted {
+            Button("Open…") {
+              NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+            }
+            .controlSize(.small)
+          }
+          MiniSwitch(isOn: $volumeKeysPref).onChange(of: volumeKeysPref) {
+            VolumeKeys.apply(prompt: true)
+            saved(volumeKeysPref ? "Volume keys control the speaker" : "Volume keys back to the Mac")
+          }
+        }
+      }
+      .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+        if volumeKeysPref && !keysTrusted { keysTrusted = VolumeKeys.trusted }
+      }
       SRow(symbol: "waveform.badge.checkmark", color: .green, title: "Keep stream alive", subtitle: "Prevents the idle crackle") {
         MiniSwitch(isOn: $keepAlivePref).onChange(of: keepAlivePref) {
           update("keep-alive setting"); Task { await model.refresh() }; saved(keepAlivePref ? "Keep-alive on" : "Keep-alive off")
@@ -425,7 +447,8 @@ struct SettingsView: View {
   }
 
   func resetBehaviour() {
-    for k in ["autoPower", "keepAlive", "setOutput", "lockFormat", "startVolume", "handoff", "handoffDevices", "hotkey"] { prefs.removeObject(forKey: k) }
+    for k in ["autoPower", "keepAlive", "setOutput", "lockFormat", "startVolume", "handoff", "handoffDevices", "hotkey", "volumeKeys"] { prefs.removeObject(forKey: k) }
+    VolumeKeys.apply()
     handoffList = []; chooseHeadsets = false
     Hotkey.apply()
     Task { await model.refresh() }
