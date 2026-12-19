@@ -6,6 +6,19 @@
     <description>Updates for KEFControl. Each release is added here when it's published.</description>
     <language>en</language>
     <item>
+      <title>KEFControl 1.4.1</title>
+      <link>https://github.com/mrtnplm/KEFControl/releases/tag/v1.4.1</link>
+      <pubDate>Sat, 19 Dec 2026 19:24:57 GMT</pubDate>
+      <sparkle:version>202612192024</sparkle:version>
+      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+### Fixed
+- **Settings no longer jumps around.** Switching tabs used to resize the menu and slide the page sideways, and the tab icons bounced. Now every tab has the same height, so the menu stays still, and the page simply fades to the next tab.
+]]></description>
+      <enclosure url="https://github.com/mrtnplm/KEFControl/releases/download/v1.4.1/KEFControl-1.4.1.dmg" length="3694695" type="application/octet-stream" sparkle:edSignature="CQpVtiWN20SfvA0UXNM5wl9SEz4UflAvfhUbSxiiZJ7aGmzsVJZ13ygUCurwWPfairUiNTvJ1K1GkIMDSizADA=="/>
+    </item>
+    <item>
       <title>KEFControl 1.4</title>
       <link>https://github.com/mrtnplm/KEFControl/releases/tag/v1.4</link>
       <pubDate>Sat, 19 Dec 2026 19:20:22 GMT</pubDate>
