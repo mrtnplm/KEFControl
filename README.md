@@ -104,7 +104,7 @@ cd KEFControl
 ./build.sh --install          # builds a universal app and installs it in /Applications
 ```
 
-You need Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The Xcode project is generated from `project.yml`. Without a signing identity, the app is signed ad hoc, which runs on your own Mac, but the widgets then can't read the app's status. Set `DEVELOPMENT_TEAM`, `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to sign with your own team. `scripts/release.sh` makes the release DMG (it needs [dmgbuild](https://github.com/dmgbuild/dmgbuild): `pipx install dmgbuild`).
+You need Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The Xcode project is generated from `project.yml`. Without a signing identity, the app is signed ad hoc, which runs on your own Mac, but the widgets then can't read the app's status. Set `DEVELOPMENT_TEAM`, `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to sign with your own team. `scripts/release.sh` makes the release DMG (it needs [dmgbuild](https://github.com/dmgbuild/dmgbuild): `pipx install dmgbuild`) and adds it to `appcast.xml` with `scripts/appcast.py`, using the release notes from `CHANGELOG.md`. `scripts/test-update.sh` checks the whole update path on your Mac without any clicks: it installs the current version, lets it update itself from a newer DMG served on `localhost`, then puts it back. Both need Sparkle's signing key in your Keychain (`generate_keys --account kefcontrol`), and a build signed with a different key can't update the official app.
 
 `KEFControl --render-preview <dir>` renders every screen to PNG without touching the speaker. That is how the screenshots above were made.
 

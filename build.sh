@@ -31,7 +31,7 @@ SIGNING=(CODE_SIGNING_ALLOWED=NO)   # signed below, inside out, with the right e
 xcodebuild -project KEFControl.xcodeproj -scheme KEFControl -configuration Release \
   -derivedDataPath build/dd -destination 'generic/platform=macOS' -quiet \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
-  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M)" \
+  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}" \
   DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" KEF_APP_GROUP="$GROUP" "${SIGNING[@]}" build > build/xcodebuild.log 2>&1 \
   || { grep -vE "DVTPlugIn|CoreDevice|Simulator|^Details: |^Failure Reason: |^Recovery Suggestion: " build/xcodebuild.log | tail -40
        echo "xcodebuild failed (full log: build/xcodebuild.log)"; exit 1; }
