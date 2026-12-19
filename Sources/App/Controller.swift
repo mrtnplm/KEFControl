@@ -1368,7 +1368,6 @@ struct SettingsView: View {
   @State private var confirmReset = false
   @State private var openAtLogin = SMAppService.mainApp.status == .enabled
   @AppStorage("settingsTab", store: prefs) private var tabPref = SettingsTab.speaker.rawValue
-  @State private var forward = true   // slide direction between tabs
   @Namespace private var tabNS
   @ObservedObject private var updates = Updates.shared.model
   private var tab: SettingsTab { SettingsTab(rawValue: tabPref) ?? .speaker }
@@ -1391,18 +1390,15 @@ struct SettingsView: View {
     VStack(spacing: 12) {
       header
       tabBar
-      Group {
-        switch tab {
-        case .speaker: VStack(spacing: 12) { speakerGroup; soundGroup }
-        case .behaviour: VStack(spacing: 12) { powerGroup; handoffGroup }
-        case .about: VStack(spacing: 12) { UpdatesSettings(m: updates); helpGroup }
-        }
+      // All three panes are laid out on top of each other, and only the chosen one is shown. The page is
+      // always as tall as the tallest pane, so the popover never resizes or jumps when you switch tabs;
+      // the panes just cross-fade in place.
+      ZStack(alignment: .top) {
+        pane(.speaker) { VStack(spacing: 12) { speakerGroup; soundGroup } }
+        pane(.behaviour) { VStack(spacing: 12) { powerGroup; handoffGroup } }
+        pane(.about) { VStack(spacing: 12) { UpdatesSettings(m: updates); helpGroup } }
       }
-      .id(tab)
-      .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: forward ? 16 : -16)),
-                              removal: .opacity.combined(with: .offset(x: forward ? -16 : 16))))
     }
-    .animation(.snappy(duration: 0.28), value: tab)
     .overlay(alignment: .bottom) {
       if let toast { Toast(text: toast).padding(.bottom, 30).transition(.move(edge: .bottom).combined(with: .opacity)) }
     }
@@ -1603,6 +1599,16 @@ struct SettingsView: View {
   }
 
   // MARK: Behaviour
+  /// One pane of the tab view: kept in the layout when hidden (see body), but invisible and out of reach.
+  func pane(_ t: SettingsTab, @ViewBuilder _ content: () -> some View) -> some View {
+    let shown = t == tab
+    return content()
+      .opacity(shown ? 1 : 0)
+      .allowsHitTesting(shown)
+      .disabled(!shown)            // no keyboard shortcuts (Return = Install) from a hidden pane
+      .accessibilityHidden(!shown)
+  }
+
   // MARK: tabs
   /// Three panes, like System Settings: what the speaker is, when it acts, and the app itself.
   var tabBar: some View {
@@ -1611,13 +1617,11 @@ struct SettingsView: View {
         let selected = t == tab
         Button {
           guard t != tab else { return }
-          forward = t.index > tab.index
           Haptics.tick()
-          tabPref = t.rawValue
+          withAnimation(.easeInOut(duration: 0.18)) { tabPref = t.rawValue }
         } label: {
           HStack(spacing: 5) {
             Image(systemName: t.symbol).font(.system(size: 11, weight: .medium))
-              .symbolEffect(.bounce, value: selected)
             Text(t.title).font(.system(size: 11.5, weight: selected ? .semibold : .regular))
           }
           .foregroundStyle(selected ? Color.white : .primary)
@@ -1647,7 +1651,6 @@ struct SettingsView: View {
     .padding(3)
     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(groupFill))
     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
-    .animation(.snappy(duration: 0.3), value: tab)
     .animation(.snappy, value: updates.needsAttention)
   }
 
