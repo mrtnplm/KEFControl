@@ -30,7 +30,9 @@ struct ControllerView: View {
     }
     .padding(12)
     .frame(width: 340)
-    .background(Color(nsColor: .windowBackgroundColor))   // solid: wallpaper never tints the text
+    // macOS 26: the popover is the glass, and the content sits right on it, like Control Center.
+    // Before that (and with Reduce Transparency): solid, so the wallpaper never tints the text.
+    .background(glassUI ? Color.clear : Color(nsColor: .windowBackgroundColor))
     .background {   // ⌘, toggles Settings from anywhere in the popover
       Button("") { go(!showSettings) }.keyboardShortcut(",", modifiers: .command).opacity(0)
     }
@@ -46,36 +48,36 @@ extension Notification.Name {
 }
 
 // MARK: main view
+/// Power: a glass circle on macOS 26 (prominent, in the accent colour, when on). While a change is on its
+/// way the glyph pulses; the status line says what's happening.
 struct PowerButton: View {
   let isOn: Bool, busy: Bool, enabled: Bool
   let action: () -> Void
   @State private var hover = false
   var body: some View {
-    Button(action: action) {
-      ZStack {
-        Circle().fill(isOn ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(Color.primary.opacity(hover ? 0.1 : 0.06)))
-        if busy {
-          TimelineView(.animation) { ctx in
-            Circle().trim(from: 0, to: 0.28)
-              .stroke(isOn ? Color.white.opacity(0.9) : Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-              .rotationEffect(.degrees(ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360))
-              .padding(2)
-          }
-        }
+    Button { Haptics.done(); action() } label: {
+      if #available(macOS 26, *) {
         Image(systemName: "power")
           .font(.system(size: 13, weight: .bold))
-          .foregroundStyle(isOn ? Color.white : (hover ? Color.primary : Color.secondary))
+          .frame(width: 20, height: 20)
           .symbolEffect(.pulse, isActive: busy)
+      } else {
+        ZStack {
+          Circle().fill(isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(hover ? 0.1 : 0.06)))
+          Image(systemName: "power")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(isOn ? Color.white : (hover ? Color.primary : Color.secondary))
+            .symbolEffect(.pulse, isActive: busy)
+        }
+        .frame(width: 32, height: 32)
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
       }
-      .frame(width: 32, height: 32)
-      .shadow(color: isOn ? Color.accentColor.opacity(0.35) : .clear, radius: hover ? 6 : 3, y: 1)
-      .scaleEffect(hover && enabled ? 1.06 : 1)
     }
-    .buttonStyle(PressScale(scale: 0.9))
+    .modifier(PowerButtonStyleModifier(isOn: isOn))
+    .controlSize(.large)
     .disabled(!enabled)
-    .opacity(enabled ? 1 : 0.45)
-    .onHover { h in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { hover = h } }
     .help(isOn ? "Put the speaker in standby" : "Turn the speaker on")
+    .accessibilityLabel(isOn ? "Put the speaker in standby" : "Turn the speaker on")
     .animation(.snappy, value: isOn)
   }
 }
@@ -86,7 +88,7 @@ struct MainView: View {
   @ObservedObject var updates = Updates.shared.model
   let openSettings: () -> Void
   @Namespace private var sourceNS
-  @State private var gearSpin = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var sourceLabel: String { sources.first { $0.id == model.source }?.label ?? model.source.capitalized }
   var shortFormat: String? { model.format?.components(separatedBy: " · ").first }
@@ -95,6 +97,7 @@ struct MainView: View {
   var statusText: String {
     if model.away { return deskSwitchedAway() ? "Monitor is on another computer" : "Away from your desk" }
     if host.isEmpty { return "No speaker chosen" }
+    if let n = model.notice { return n }
     if !model.loaded { return "Connecting…" }
     if model.pending == .waking { return "Waking up…" }
     if model.pending == .sleeping { return "Going to standby…" }
@@ -103,40 +106,50 @@ struct MainView: View {
       if model.source == "usb" { return shortFormat.map { "On · USB · \($0)" } ?? "On · USB" }
       return "On · \(sourceLabel)"
     }
-    if model.handedOff { return model.handoffTarget.count <= 18 ? "Standby · \(model.handoffTarget)" : "Standby · headset in use" }
+    if model.handedOff { return "Standby · \(model.handoffTarget)" }
     return "Standby"
   }
+  /// Green on, gray at rest (standby, away), accent while busy, orange when something needs a look,
+  /// red only when the speaker can't be reached.
   var statusColor: Color {
     if model.away { return .gray }
-    if model.busy { return .accentColor }
-    return model.isOn ? .green : (model.reachable ? .orange : .red)
+    if model.notice != nil { return .orange }
+    if model.busy || !model.loaded { return .accentColor }
+    if !model.reachable { return .red }
+    return model.isOn ? .green : .gray
   }
+  /// The standby panel has its own big "Use speaker": one power control on screen is enough.
+  var showsStandbyPanel: Bool { !model.away && model.reachable && !model.isOn }
 
   var body: some View {
     VStack(spacing: 10) {
       header
       if model.away {
-        awayPanel.transition(.move(edge: .top).combined(with: .opacity))
+        awayPanel.panelTransition()
       } else {
       if host.isEmpty || (model.loaded && !model.reachable && !model.busy) {
-        notFoundPanel.transition(.move(edge: .top).combined(with: .opacity))
+        notFoundPanel.panelTransition()
       }
-      if model.reachable && !model.isOn {
-        standbyPanel.transition(.move(edge: .top).combined(with: .opacity))
+      if showsStandbyPanel {
+        standbyPanel.panelTransition()
       }
       if model.isOn {
-        sourcePicker.transition(.move(edge: .top).combined(with: .opacity))
-        volumeRow.transition(.move(edge: .top).combined(with: .opacity))
-        audioCard.transition(.move(edge: .top).combined(with: .opacity))
+        Group {
+          sourcePicker
+          volumeRow
+          audioCard
+        }
+        .panelTransition()
       }
       }
       footer
       // The very last thing, under the footer: an update never moves what your hand reaches for
       // (the icon's dot says it's here).
       if UpdateCard.shows(updates.phase) {
-        UpdateCard(m: updates).transition(.move(edge: .bottom).combined(with: .opacity))
+        UpdateCard(m: updates).panelTransition()
       }
     }
+    .background { keyboard }
     .animation(.snappy(duration: 0.3), value: model.away)
     .animation(.snappy(duration: 0.35), value: updates.phase)
     .animation(.snappy(duration: 0.3), value: model.isOn)
@@ -144,25 +157,61 @@ struct MainView: View {
     .animation(.snappy(duration: 0.3), value: model.handedOff)
   }
 
+  /// Keys while the menu is open: ↑ ↓ volume, M mute (only while on, from anywhere on the page).
+  @ViewBuilder var keyboard: some View {
+    if model.isOn && !model.away {
+      Group {
+        Button("") { nudgeVolume(1) }.keyboardShortcut(.upArrow, modifiers: [])
+        Button("") { nudgeVolume(-1) }.keyboardShortcut(.downArrow, modifiers: [])
+        Button("") { Haptics.tick(); model.setMuted(!model.muted) }.keyboardShortcut("m", modifiers: [])
+      }
+      .opacity(0).accessibilityHidden(true)
+    }
+  }
+  func nudgeVolume(_ by: Int) {
+    let v = max(0, min(Int(model.maxVolume), model.volume + by))
+    if v != model.volume { model.setVolume(v) }
+  }
+
   var header: some View {
     HStack(spacing: 12) {
       IconTile(symbol: model.isOn ? "hifispeaker.fill" : "hifispeaker", color: model.isOn ? .accentColor : .gray, size: 40)
-        .symbolEffect(.bounce, value: model.isOn)
+        .symbolEffect(.breathe, isActive: model.pending == .waking && !reduceMotion)
       VStack(alignment: .leading, spacing: 3) {
         Text(model.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).contentTransition(.opacity)
         HStack(spacing: 4) {
           StatusDot(color: statusColor, pulsing: model.busy || !model.loaded)
-          Text(statusText).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
-            .contentTransition(.numericText())
-            .animation(.snappy, value: statusText)
+          statusLine
         }
+        .accessibilityElement(children: .combine)
       }
       Spacer(minLength: 4)
-      if !model.away { PowerButton(isOn: model.isOn || model.pending == .waking, busy: model.busy, enabled: model.reachable && !model.busy) {
-        model.setPower(!model.isOn)
-      } }
+      if !model.away && !showsStandbyPanel {
+        PowerButton(isOn: model.isOn || model.pending == .waking, busy: model.busy, enabled: model.reachable && !model.busy) {
+          model.setPower(!model.isOn)
+        }
+        .transition(.opacity)
+      }
     }
     .padding(.horizontal, 4).padding(.top, 2)
+  }
+
+  /// Sentences cross-fade (rolling digits are for numbers). "Connecting…" gets a living ellipsis.
+  var statusLine: some View {
+    let text = statusText, working = text.hasSuffix("…") && model.notice == nil
+    return HStack(spacing: 1) {
+      Text(working ? String(text.dropLast()) : text)
+        .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+        .contentTransition(.opacity)
+      if working {
+        Image(systemName: "ellipsis").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+          .symbolEffect(.variableColor.iterative, isActive: !reduceMotion)
+          .baselineOffset(-1)
+          .transition(.opacity)
+          .accessibilityHidden(true)
+      }
+    }
+    .animation(.snappy, value: text)
   }
 
   /// Away from the desk: nothing here switches the speaker at home; Settings stay reachable.
@@ -173,61 +222,69 @@ struct MainView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text("The speaker is left alone").font(.system(size: 12, weight: .medium))
         Text(deskSwitchedAway() ? "The other computer has it now." : (dockDisplay.isEmpty ? "Not at the desk." : "Your desk display isn't connected."))
-          .font(.system(size: 10.5)).foregroundStyle(.secondary)
+          .font(.system(size: 11)).foregroundStyle(.secondary)
       }
       Spacer()
     }
     .padding(12)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(groupFill))
+    .cardBackground()
   }
 
-  /// The speaker's own volume, live (events) and set as you drag.
+  /// The speaker's own volume, live (events) and set as you drag, scroll or press ↑ ↓.
   var volumeRow: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 8) {
       // The waves fill with the level, like Control Center's sound slider. Click: mute / unmute.
-      Button { model.setMuted(!model.muted) } label: {
+      Button { Haptics.tick(); model.setMuted(!model.muted) } label: {
         Image(systemName: model.muted || model.volume == 0 ? "speaker.slash.fill" : "speaker.wave.3.fill",
               variableValue: Double(model.volume) / Double(max(Int(model.maxVolume), 1)))
           .font(.system(size: 12)).foregroundStyle(model.muted ? Color.orange : .secondary)
-          .frame(width: 20, height: 20, alignment: .leading)
           .contentTransition(.symbolEffect(.replace))
+          .symbolEffect(.bounce, value: model.muted)
+          .frame(width: 28, height: 28)
+          .hoverBackground(radius: 7)
           .contentShape(Rectangle())
       }
       .buttonStyle(PressScale())
-      .help(model.muted ? "Unmute the speaker" : "Mute the speaker")
+      .help(model.muted ? "Unmute the speaker (M)" : "Mute the speaker (M)")
       .accessibilityLabel(model.muted ? "Unmute" : "Mute")
-      LevelSlider(value: Binding(get: { model.volume }, set: { _ in }), max: Int(model.maxVolume), tint: .accentColor,
+      // Muted: the fill goes gray, the way Control Center shows it, instead of the whole slider fading.
+      LevelSlider(value: Binding(get: { model.volume }, set: { _ in }), max: Int(model.maxVolume),
+                  tint: model.muted ? .gray : .accentColor,
                   help: startVolume > 0
                     ? "The speaker's volume now. Each time it turns on, it starts at \(startVolume) (the tick; change that in Settings → Volume at power-on)."
                     : "The speaker's volume now.",
                   marker: startVolume > 0 ? startVolume : nil) { model.setVolume($0) }
-        .opacity(model.muted ? 0.45 : 1).animation(.snappy(duration: 0.2), value: model.muted)
+        .animation(.snappy(duration: 0.2), value: model.muted)
       Text("\(model.volume)")
-        .font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
+        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+        .foregroundStyle(model.muted ? .tertiary : .secondary)
+        .strikethrough(model.muted, color: .secondary)
         .frame(width: 26, alignment: .trailing)
         .contentTransition(.numericText(value: Double(model.volume)))
         .animation(.snappy(duration: 0.15), value: model.volume)
+        .animation(.snappy(duration: 0.2), value: model.muted)
+        .accessibilityHidden(true)
     }
-    .padding(.horizontal, 12).padding(.vertical, 9)
-    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(groupFill))
-    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
+    .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 5)
+    .cardBackground()
+    .onScrollSteps { steps in nudgeVolume(steps) }
   }
 
   var notFoundPanel: some View {
     HStack(spacing: 10) {
       Image(systemName: host.isEmpty ? "hifispeaker.badge.plus" : "wifi.exclamationmark")
         .font(.system(size: 18)).foregroundStyle(.secondary).frame(width: 28)
-        .symbolEffect(.pulse, isActive: !host.isEmpty)
+        .symbolEffect(.pulse, isActive: !host.isEmpty && !reduceMotion)
       VStack(alignment: .leading, spacing: 2) {
         Text(host.isEmpty ? "Choose your speaker" : "Can't reach the speaker").font(.system(size: 12, weight: .medium))
         Text(host.isEmpty ? "Pick a KEF on this network in Settings." : "Check it has power and is on this network.")
-          .font(.system(size: 10.5)).foregroundStyle(.secondary)
+          .font(.system(size: 11)).foregroundStyle(.secondary)
       }
       Spacer()
       Button("Settings", action: openSettings).controlSize(.small)
     }
     .padding(12)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(groupFill))
+    .cardBackground()
   }
 
   var standbyPanel: some View {
@@ -235,15 +292,16 @@ struct MainView: View {
       if model.handedOff {
         HStack(spacing: 8) {
           Image(systemName: "headphones").foregroundStyle(.secondary)
-            .symbolEffect(.wiggle, value: model.handedOff)
+            .bounceOnAppear(when: Date().timeIntervalSince(model.handedOffAt) < 5)   // only just handed off, not on every open
           Text("Paused while \(model.handoffTarget) is the output").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.middle)
           Spacer()
         }
       }
-      Button { model.setPower(true) } label: {
+      Button { Haptics.done(); model.setPower(true) } label: {
         HStack(spacing: 8) {
           if model.pending == .waking {
-            ProgressView().controlSize(.small).tint(.white)
+            ProgressView().controlSize(.small)
             Text("Waking speaker…")
           } else {
             Image(systemName: "hifispeaker.fill")
@@ -251,68 +309,76 @@ struct MainView: View {
           }
         }
         .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, minHeight: 34)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor.gradient))
-        .contentShape(Rectangle())
+        .frame(maxWidth: .infinity)
         .animation(.snappy, value: model.pending)
       }
-      .buttonStyle(PressScale(scale: 0.97))
+      .buttonStyle(.borderedProminent)
+      .controlSize(.large)
       .disabled(model.busy)
       .keyboardShortcut(.defaultAction)
     }
     .padding(12)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(groupFill))
+    .cardBackground()
   }
 
   var sourcePicker: some View {
-    HStack(spacing: 4) {
+    let pad: CGFloat = 4
+    return HStack(spacing: 4) {
       ForEach(sources) { s in
         let selected = model.shownSource == s.id
         let waiting = model.pendingSource == s.id
-        Button { model.setSource(s.id) } label: {
+        Button { if !selected { Haptics.tick() }; model.setSource(s.id) } label: {
           VStack(spacing: 3) {
             ZStack {
               Image(systemName: s.icon).font(.system(size: 13, weight: .medium)).opacity(waiting ? 0 : 1)
+                .symbolEffect(.bounce, value: model.sourceConfirmations[s.id, default: 0])
+                .symbolEffect(.wiggle, value: model.sourceFailures[s.id, default: 0])
               if waiting { ProgressView().controlSize(.mini).tint(.white) }
             }
             .frame(height: 15)
-            Text(s.label).font(.system(size: 9.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(s.label).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
           }
           .frame(maxWidth: .infinity, minHeight: 38)
           .foregroundStyle(selected ? Color.white : .primary)
           .background {
             if selected {
-              RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.gradient)
+              RoundedRectangle(cornerRadius: Radius.inner(padding: pad), style: .continuous).fill(Color.accentColor)
                 .matchedGeometryEffect(id: "sourceHighlight", in: sourceNS)
-                .shadow(color: Color.accentColor.opacity(0.3), radius: 3, y: 1)
             }
           }
-          .hoverBackground(enabled: !selected)
+          .hoverBackground(radius: Radius.inner(padding: pad), enabled: !selected)
           .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())
         .help(s.id == "usb" ? "Play from this Mac" : "Switch the speaker to \(s.label)")
+        .accessibilityLabel(s.label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
       }
     }
-    .padding(4)
-    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(groupFill))
-    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
+    .padding(pad)
+    .cardBackground()
   }
 
   var audioCard: some View {
     Card(title: "Audio") {
       if model.source == "usb" {
         SettingRow(symbol: "waveform", color: .blue, title: "Signal from this Mac",
-                   detail: formatIsLocked ? (lockFormat ? "Locked · apps can't change the rate" : "Clean 24-bit stream") : "An app changed the format · tap to fix") {
-          Text(model.format ?? "–")
-            .font(.system(size: 12, weight: .semibold).monospacedDigit())
-            .contentTransition(.numericText())
+                   detail: formatIsLocked ? (lockFormat ? "Locked · apps can't change the rate" : "Clean 24-bit stream") : "An app changed the format") {
+          Button { if !formatIsLocked { openSettings() } } label: {
+            HStack(spacing: 4) {
+              Text(model.format ?? "–")
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .contentTransition(.numericText())
+              if !formatIsLocked { Text("Fix").font(.system(size: 11, weight: .semibold)).foregroundStyle(.orange) }
+            }
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill((formatIsLocked ? Color.green : Color.orange).opacity(0.18)))
             .animation(.snappy, value: model.format)
-            .onTapGesture { if !formatIsLocked { openSettings() } }
-            .help(formatIsLocked ? "What the Mac sends the speaker over USB" : "Turn on Lock to 48 kHz · 24-bit in Settings")
+          }
+          .buttonStyle(PressScale())
+          .disabled(formatIsLocked)
+          .help(formatIsLocked ? "What the Mac sends the speaker over USB" : "Turn on Lock to 48 kHz · 24-bit in Settings")
+          .accessibilityLabel(formatIsLocked ? "Format \(model.format ?? "unknown")" : "Format changed. Open Settings to fix")
         }
       }
       if let tune = model.tune {
@@ -326,20 +392,47 @@ struct MainView: View {
       if model.streaming { StatusDot(color: .green, pulsing: true) }
       else { Image(systemName: "moon.zzz").font(.system(size: 10)).foregroundStyle(.secondary) }
       Text(model.streaming ? "Keep-alive running" : (model.isOn ? "Keep-alive off" : "Idle"))
-        .font(.system(size: 10.5)).foregroundStyle(.secondary).contentTransition(.opacity)
+        .font(.system(size: 11)).foregroundStyle(.secondary).contentTransition(.opacity)
       Spacer()
       Button(action: openSettings) {
         HStack(spacing: 5) {
-          Image(systemName: "gearshape").symbolEffect(.rotate, value: gearSpin)
+          Image(systemName: "gearshape")
           Text("Settings")
         }
         .font(.system(size: 11.5)).padding(.horizontal, 10).padding(.vertical, 6)
         .hoverBackground(radius: 7)
       }
       .buttonStyle(PressScale())
-      .onHover { if $0 { gearSpin += 1 } }
       .help("Settings (⌘,)")
     }
     .padding(.horizontal, 6)
   }
+}
+
+// MARK: scroll to adjust
+/// Scroll (wheel or two fingers) over a view: whole steps, the same feel as on the menu bar icon.
+/// A local monitor, active only while the pointer is over the view, so nothing else loses its scrolling.
+private final class ScrollState { var monitor: Any?; var rest: CGFloat = 0 }
+struct ScrollSteps: ViewModifier {
+  let onSteps: (Int) -> Void
+  @State private var state = ScrollState()
+  func body(content: Content) -> some View {
+    content.onHover { inside in
+      if inside, state.monitor == nil {
+        let s = state, handler = onSteps
+        s.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
+          let n = scrollSteps(rest: &s.rest, deltaY: e.scrollingDeltaY, inverted: e.isDirectionInvertedFromDevice,
+                              precise: e.hasPreciseScrollingDeltas)
+          if n != 0 { handler(n) }
+          return nil
+        }
+      } else if !inside, let m = state.monitor {
+        NSEvent.removeMonitor(m); state.monitor = nil; state.rest = 0
+      }
+    }
+    .onDisappear { if let m = state.monitor { NSEvent.removeMonitor(m); state.monitor = nil } }
+  }
+}
+extension View {
+  func onScrollSteps(_ handler: @escaping (Int) -> Void) -> some View { modifier(ScrollSteps(onSteps: handler)) }
 }

@@ -32,10 +32,10 @@ struct TuningPanel: View {
         editor(selected)
           .padding(10)
           .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
-          .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)), removal: .opacity))
+          .transition(.opacity)
           .id(selected)
       } else {
-        Text("Click a tile to adjust · saved on the speaker").font(.system(size: 10)).foregroundStyle(.tertiary)
+        Text("Click a tile to adjust · saved on the speaker").font(.system(size: 10.5)).foregroundStyle(.secondary)
           .frame(maxWidth: .infinity, alignment: .center)
           .transition(.opacity)
       }
@@ -65,26 +65,34 @@ struct TuningPanel: View {
     case "Bass":
       VStack(alignment: .leading, spacing: 8) {
         editorTitle("Bass extension", value: tune.bass.capitalized)
-        Segmented(options: [("less", "Less"), ("standard", "Standard"), ("extra", "Extra")], selection: tune.bass) {
-          var t = tune; t.bass = $0; onChange(t)
+        Picker("Bass extension", selection: Binding(get: { tune.bass }, set: { b in var t = tune; t.bass = b; onChange(t) })) {
+          Text("Less").tag("less"); Text("Standard").tag("standard"); Text("Extra").tag("extra")
         }
-        Text("How deep the speaker plays. Less suits small rooms or late nights.").font(.system(size: 10.5)).foregroundStyle(.secondary)
+        .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+        Text("How deep the speaker plays. Less suits small rooms or late nights.").font(.system(size: 11)).foregroundStyle(.secondary)
       }
     default:
       VStack(alignment: .leading, spacing: 8) {
-        editorTitle("Treble", value: dbText(tune.treble))
+        editorTitle("Treble", value: dbText(tune.treble), reset: tune.treble != 0 ? { var t = tune; t.treble = 0; onChange(t) } : nil)
         TuneSlider(value: tune.treble, range: -3...3, step: 0.25, origin: 0, labels: ("−3", "+3"), label: "Treble") {
           var t = tune; t.treble = $0; onChange(t)
         }
-        Text("Double-click the slider to reset to 0 dB.").font(.system(size: 10.5)).foregroundStyle(.secondary)
+        Text("Brighter or softer highs. 0 dB is how KEF tuned it.").font(.system(size: 11)).foregroundStyle(.secondary)
       }
     }
   }
 
-  func editorTitle(_ title: String, value: String) -> some View {
+  /// Title, a Reset that shows only when there's something to reset, and the value.
+  func editorTitle(_ title: String, value: String, reset: (() -> Void)? = nil) -> some View {
     HStack {
       Text(title).font(.system(size: 12, weight: .medium))
       Spacer()
+      if let reset {
+        Button("Reset") { Haptics.tick(); reset() }
+          .buttonStyle(.borderless).controlSize(.small).font(.system(size: 11))
+          .help("Back to 0 dB")
+          .transition(.opacity)
+      }
       Text(value).font(.system(size: 12, weight: .semibold).monospacedDigit())
         .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: value)
     }
@@ -102,7 +110,7 @@ struct TuningPanel: View {
         MiniSwitch(isOn: Binding(get: { on }, set: { setOn($0) }))
       }
       TuneSlider(value: value, range: -10...0, step: 0.5, origin: 0, labels: ("−10 dB", "0"), enabled: on, label: title, onChange: setValue)
-      Text(hint).font(.system(size: 10.5)).foregroundStyle(.secondary)
+      Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
     }
   }
 }
@@ -121,7 +129,7 @@ struct TuneTile: View {
         Text(value).font(.system(size: 11.5, weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
           .foregroundStyle(active ? .primary : .secondary)
           .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: value)
-        Text(id).font(.system(size: 9.5)).foregroundStyle(.secondary)
+        Text(id).font(.system(size: 10)).foregroundStyle(.secondary)
       }
       .frame(maxWidth: .infinity).padding(.vertical, 6)
       .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -133,42 +141,18 @@ struct TuneTile: View {
         }
       }
     }
-    .buttonStyle(PressScale(scale: 0.95))
+    .buttonStyle(PressScale())
     .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     .help("Adjust \(id.lowercased())")
+    .accessibilityLabel(id)
+    .accessibilityValue(value)
+    .accessibilityHint(selected ? "Closes the editor" : "Opens the editor")
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 
-/// Small custom segmented control with a sliding highlight.
-struct Segmented: View {
-  let options: [(value: String, label: String)]
-  let selection: String
-  let onSelect: (String) -> Void
-  @Namespace private var ns
-  var body: some View {
-    HStack(spacing: 2) {
-      ForEach(options, id: \.value) { o in
-        let on = o.value == selection
-        Button { if !on { Haptics.tick(); onSelect(o.value) } } label: {
-          Text(o.label).font(.system(size: 11.5, weight: on ? .semibold : .regular))
-            .foregroundStyle(on ? Color.white : .primary)
-            .frame(maxWidth: .infinity, minHeight: 24)
-            .background {
-              if on { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.accentColor.gradient).matchedGeometryEffect(id: "seg", in: ns) }
-            }
-            .hoverBackground(radius: 6, enabled: !on)
-        }
-        .buttonStyle(PressScale(scale: 0.96))
-      }
-    }
-    .padding(2)
-    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-    .animation(.snappy(duration: 0.25), value: selection)
-  }
-}
-
-/// Stepped slider for dB values: fill runs from the origin (0 dB) to the value, haptic at the
-/// origin and the ends, double-click resets to the origin.
+/// Stepped slider for dB values: fill runs from the origin (0 dB) to the value, haptic at the origin and
+/// the ends. macOS 26: the system slider with neutralValue; before: our own track.
 struct TuneSlider: View {
   let value: Double
   let range: ClosedRange<Double>
@@ -184,11 +168,40 @@ struct TuneSlider: View {
 
   func frac(_ v: Double) -> CGFloat { CGFloat((v - range.lowerBound) / (range.upperBound - range.lowerBound)) }
 
+  private func set(_ v: Double) {
+    let v = Swift.max(range.lowerBound, Swift.min(range.upperBound, (v / step).rounded() * step + 0))   // + 0 turns -0.0 into 0
+    guard enabled, v != value else { return }
+    if v == origin || v == range.lowerBound || v == range.upperBound || (value < origin) != (v < origin) { Haptics.tick() }
+    onChange(v)
+  }
+
   var body: some View {
+    if #available(macOS 26, *) { system } else { custom }
+  }
+
+  @available(macOS 26, *)
+  private var system: some View {
+    VStack(spacing: 1) {
+      // Steps come from set(); `step:` would draw a dot per step. One tick marks 0 dB.
+      Slider(value: Binding(get: { value }, set: { set($0) }), in: range, neutralValue: origin,
+             label: { Text(label) },
+             ticks: { SliderTick(origin) })
+        .labelsHidden().controlSize(.small)
+        .disabled(!enabled)
+      if let labels {
+        HStack { Text(labels.0); Spacer(); Text(labels.1) }
+          .font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+      }
+    }
+    .accessibilityValue(dbText(value))
+  }
+
+  private var custom: some View {
     track
       .accessibilityElement()
       .accessibilityLabel(label)
-      .accessibilityValue(String(format: "%g", value))
+      .accessibilityValue(dbText(value))
       .accessibilityAdjustableAction { dir in
         guard enabled else { return }
         let v = Swift.max(range.lowerBound, Swift.min(range.upperBound, value + (dir == .increment ? step : dir == .decrement ? -step : 0)))
@@ -219,16 +232,10 @@ struct TuneSlider: View {
         .gesture(DragGesture(minimumDistance: 0)
           .onChanged { g in
             guard enabled else { return }
-            if !dragging { withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) { dragging = true } }
-            let raw = range.lowerBound + Double(min(max((g.location.x - thumb / 2) / track, 0), 1)) * (range.upperBound - range.lowerBound)
-            let v = (raw / step).rounded() * step + 0   // + 0 turns -0.0 into 0
-            if v != value {
-              if v == origin || v == range.lowerBound || v == range.upperBound || (value < origin) != (v < origin) { Haptics.tick() }
-              onChange(v)
-            }
+            if !dragging { withAnimation(.snappy(duration: 0.2)) { dragging = true } }
+            set(range.lowerBound + Double(min(max((g.location.x - thumb / 2) / track, 0), 1)) * (range.upperBound - range.lowerBound))
           }
-          .onEnded { _ in withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { dragging = false } })
-        .simultaneousGesture(TapGesture(count: 2).onEnded { if enabled { Haptics.done(); onChange(origin) } })
+          .onEnded { _ in withAnimation(.snappy(duration: 0.25)) { dragging = false } })
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
       }
       .frame(height: 20)
@@ -236,7 +243,7 @@ struct TuneSlider: View {
         HStack {
           Text(labels.0); Spacer(); Text(labels.1)
         }
-        .font(.system(size: 9.5).monospacedDigit()).foregroundStyle(.tertiary)
+        .font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
       }
     }
     .opacity(enabled ? 1 : 0.4)

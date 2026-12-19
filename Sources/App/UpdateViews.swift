@@ -8,6 +8,7 @@ struct UpdateCard: View {
   @ObservedObject var m: UpdateModel
   @State private var notesOpen: Bool
   @State private var appeared = false
+  @State private var notesAtEnd = false
   init(m: UpdateModel, notesOpen: Bool = false) { self.m = m; _notesOpen = State(initialValue: notesOpen) }
 
   static func shows(_ p: UpdateModel.Phase) -> Bool {
@@ -23,12 +24,7 @@ struct UpdateCard: View {
       content
     }
     .padding(12)
-    .background {
-      RoundedRectangle(cornerRadius: 12, style: .continuous).fill(groupFill)
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .fill(LinearGradient(colors: [tint.opacity(0.12), tint.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-    }
-    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.25), lineWidth: 0.5))
+    .cardBackground(tint: tint)
     .animation(.snappy(duration: 0.35), value: m.phase)
     .animation(.snappy(duration: 0.3), value: notesOpen)
   }
@@ -50,7 +46,7 @@ struct UpdateCard: View {
           .contentTransition(.opacity)
         Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
-          .contentTransition(.numericText())
+          .contentTransition(m.phase == .downloading ? .numericText() : .opacity)   // rolling digits for the byte count only
       }
       Spacer(minLength: 0)
       if m.phase == .downloading {
@@ -58,7 +54,7 @@ struct UpdateCard: View {
           Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
             .symbolRenderingMode(.hierarchical)
         }
-        .buttonStyle(PressScale()).help("Stop the download")
+        .buttonStyle(PressScale()).help("Stop the download").accessibilityLabel("Stop the download")
         .transition(.scale.combined(with: .opacity))
       }
     }
@@ -70,6 +66,8 @@ struct UpdateCard: View {
       IconTile(symbol: "arrow.triangle.2.circlepath", color: .accentColor, size: 34)
     case .failed:
       IconTile(symbol: "exclamationmark.triangle.fill", color: .orange, size: 34)
+        .symbolEffect(.wiggle, value: appeared)
+        .onAppear { appeared.toggle() }
     default:
       ZStack(alignment: .bottomTrailing) {
         Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high)
@@ -85,7 +83,8 @@ struct UpdateCard: View {
     case .available:
       badgeSymbol("arrow.down.circle.fill", .accentColor).symbolEffect(.bounce.down, value: appeared)
     case .ready:
-      badgeSymbol("checkmark.seal.fill", .green).symbolEffect(.bounce, value: m.phase == .ready)
+      // Draws itself in as the download turns out good (macOS 26), instead of an effect that never fired.
+      badgeSymbol("checkmark.seal.fill", .green).symbolAppear()
     case .downloading:
       // A ring that fills with the download, around a small arrow.
       ZStack {
@@ -148,7 +147,7 @@ struct UpdateCard: View {
       if !m.notes.isEmpty { notes }
       HStack(spacing: 8) {
         Button("Skip This Version") { Updates.shared.skip() }
-          .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+          .buttonStyle(.borderless).controlSize(.small)
           .help("Don't remind me about \(m.version). Newer versions still show up.")
         Spacer()
         Button("Later") { Updates.shared.later() }.controlSize(.small)
@@ -216,7 +215,12 @@ struct UpdateCard: View {
           .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: 170)
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+        // Fade the bottom edge only while there's more below: the last line reads clearly at the end.
+        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 2 } action: { _, end in
+          withAnimation(.easeOut(duration: 0.15)) { notesAtEnd = end }
+        }
+        .mask(LinearGradient(stops: [.init(color: .black, location: notesAtEnd ? 1 : 0.85), .init(color: notesAtEnd ? .black : .clear, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
         .transition(.opacity.combined(with: .move(edge: .top)))
         Link(destination: URL(string: "https://github.com/mrtnplm/KEFControl/releases/tag/v\(m.version)")!) {
           HStack(spacing: 3) { Text("Full release notes"); Image(systemName: "arrow.up.right").font(.system(size: 8.5, weight: .bold)) }
@@ -237,13 +241,15 @@ func mb(_ bytes: UInt64) -> String {
 /// Settings: the switch, the version, and Check Now that answers in place (spinner → "Up to date" ✓).
 struct UpdatesSettings: View {
   @ObservedObject var m: UpdateModel
+  /// Settings lays out the About pane even when hidden (fixed height); the card only while it shows.
+  var showsCard = true
   @State private var automatic = Updates.shared.updater.automaticallyChecksForUpdates
 
   var body: some View {
     VStack(spacing: 12) {
       hero
-      if UpdateCard.shows(m.phase) {
-        UpdateCard(m: m).transition(.move(edge: .top).combined(with: .opacity))
+      if showsCard && UpdateCard.shows(m.phase) {
+        UpdateCard(m: m).panelTransition()
       }
       SettingsGroup(title: "Updates") {
         SRow(symbol: "arrow.triangle.2.circlepath", color: .blue, title: "Check automatically",
@@ -271,21 +277,20 @@ struct UpdatesSettings: View {
         Text("KEFControl").font(.system(size: 15, weight: .semibold))
         Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev")")
           .font(.system(size: 11.5)).foregroundStyle(.secondary)
-        Text(checkedText.prefix(1).uppercased() + checkedText.dropFirst())
-          .font(.system(size: 10.5)).foregroundStyle(.tertiary).contentTransition(.opacity)
+        Text(checkedText)
+          .font(.system(size: 11)).foregroundStyle(.secondary).contentTransition(.opacity)
       }
       Spacer(minLength: 0)
       checkButton
     }
     .padding(12)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(groupFill))
-    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
+    .cardBackground()
   }
 
   private var checkedText: String {
-    guard let d = m.lastChecked else { return "not checked yet" }
-    if Date().timeIntervalSince(d) < 60 { return "checked just now" }
-    return "checked \(d.formatted(.relative(presentation: .named)))"
+    guard let d = m.lastChecked else { return "Not checked yet" }
+    if Date().timeIntervalSince(d) < 60 { return "Checked just now" }
+    return "Checked \(d.formatted(.relative(presentation: .named)))"
   }
 
   @ViewBuilder private var checkButton: some View {
@@ -295,7 +300,7 @@ struct UpdatesSettings: View {
         .transition(.opacity)
     case .upToDate:
       HStack(spacing: 5) {
-        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).symbolEffect(.bounce, value: m.phase == .upToDate)
+        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).bounceOnAppear()
         Text("Up to date").font(.system(size: 11.5, weight: .medium))
       }
       .transition(.scale(scale: 0.8).combined(with: .opacity))

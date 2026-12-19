@@ -31,13 +31,10 @@ func renderPreviews(to dir: String) {
     discovery.scan()
     try? await Task.sleep(nanoseconds: 6_500_000_000)
     await shot(MainView(model: model) {}, "main-light.png", dark: false)
-    let tabBefore = prefs.string(forKey: "settingsTab")
     for (t, suffix) in [(SettingsTab.speaker, ""), (.behaviour, "-behaviour"), (.about, "-about")] {
-      prefs.set(t.rawValue, forKey: "settingsTab")
-      await shot(SettingsView(model: model, discovery: discovery) {}, "settings\(suffix)-light.png", dark: false)
-      await shot(SettingsView(model: model, discovery: discovery) {}, "settings\(suffix)-dark.png", dark: true)
+      await shot(SettingsView(model: model, discovery: discovery, previewTab: t) {}, "settings\(suffix)-light.png", dark: false)
+      await shot(SettingsView(model: model, discovery: discovery, previewTab: t) {}, "settings\(suffix)-dark.png", dark: true)
     }
-    prefs.set(tabBefore ?? SettingsTab.speaker.rawValue, forKey: "settingsTab")
     await shot(MainView(model: model) {}, "main-dark.png", dark: true)
     if let t = model.tune {
       await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Treble"), "tune-treble.png", dark: false)
@@ -65,9 +62,8 @@ func renderPreviews(to dir: String) {
     await shot(MainView(model: model) {}, "main-update.png", dark: false)
     um.phase = .upToDate; um.lastChecked = Date()
     await shot(UpdatesSettings(m: um), "settings-updates.png", dark: false)
-    um.phase = .available; prefs.set(SettingsTab.behaviour.rawValue, forKey: "settingsTab")
-    await shot(SettingsView(model: model, discovery: discovery) {}, "settings-badge.png", dark: false)
-    prefs.set(tabBefore ?? SettingsTab.speaker.rawValue, forKey: "settingsTab")
+    um.phase = .available
+    await shot(SettingsView(model: model, discovery: discovery, previewTab: .behaviour) {}, "settings-badge.png", dark: false)
     um.phase = .idle
     // The menu bar icon, plain and badged, on a light and a dark bar (4×).
     for (name, appearance, bar) in [("menubar-light.png", NSAppearance.Name.aqua, NSColor(white: 0.93, alpha: 1)),
