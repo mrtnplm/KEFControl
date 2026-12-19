@@ -180,32 +180,32 @@ private func decide(_ why: String) {
       }
       let now = Date()
       if why == "vanished" {
-        // Only a vanish can be "again": the device came back after the re-wake and went once more.
-        if let r = lastRewake, now.timeIntervalSince(r) < 120 {
-          leftOff = true
-          log("speaker went to standby again right after being turned back on: left off until the next power-on")
-          return
-        }
         // Auto-standby can't come sooner than its time after the last power-on or sound (its idle
-        // clock restarts on both). No auto-standby configured (or unknown) means any standby was by hand.
-        // Changes in the last 15 s before the vanish may be the vanish itself (streams stopping).
+        // clock restarts on both). Changes in the last 15 s before the vanish may be the vanish itself.
         let cutoff = (vanishedAt ?? now).addingTimeInterval(-15)
         let lastSound = soundChanges.last(where: { $0 < cutoff })
         let quietSince = max(lastWake ?? .distantPast, lastSound ?? .distantPast)
         let quiet = now.timeIntervalSince(quietSince)
-        guard let mins = autoMins, quiet >= Double(mins) * 60 - 60 else {
+        // Only a vanish can be "again": the device came back after the re-wake and went once more.
+        switch judgeStandby(quiet: quiet, autoMinutes: autoMins, sinceRewake: lastRewake.map { now.timeIntervalSince($0) },
+                            present: userPresent()) {
+        case .again:
+          leftOff = true
+          log("speaker went to standby again right after being turned back on: left off until the next power-on")
+          return
+        case .byHand:
           leftOff = true
           log(String(format: "speaker went to standby after %.0f min quiet (auto-standby %@): turned off by hand, left off until the next power-on",
                      quiet / 60, autoMins.map { "\($0) min" } ?? "off"))
           return
-        }
-        if !userPresent() {
+        case .rest:
           log(String(format: "speaker went to standby by itself after %.0f min quiet, and nobody is at the Mac: it comes back on when you do", quiet / 60))
           startResting()
           return
+        case .rewake:
+          log(String(format: "speaker went to standby by itself after %.0f min quiet (its %d min auto-standby): turning it back on", quiet / 60, autoMins ?? 0))
+          lastRewake = now
         }
-        log(String(format: "speaker went to standby by itself after %.0f min quiet (its %d min auto-standby): turning it back on", quiet / 60, mins))
-        lastRewake = now
       } else {
         log("speaker in standby while in use, power-on didn't come through: turning it on")
       }
@@ -226,7 +226,7 @@ private func rewake() {
 func secondsSinceInput() -> TimeInterval {
   CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
 }
-func userPresent() -> Bool { !displaysAsleep && secondsSinceInput() < awayAfterIdle }
+func userPresent() -> Bool { isPresent(displaysAsleep: displaysAsleep, secondsSinceInput: secondsSinceInput(), awayAfter: awayAfterIdle) }
 
 /// From startup: display sleep and wake (no Accessibility permission needed for any of this).
 func watchPresence() {
@@ -260,18 +260,5 @@ private func checkBack() {
 
 /// The speaker's auto-standby time in minutes, or nil (never, or unknown). Synchronous: off main.
 private func autoStandbyMinutes() -> Int? {
-  guard !host.isEmpty else { return nil }
-  var c = URLComponents(); c.scheme = "http"; c.host = host; c.path = "/api/getData"
-  c.queryItems = [.init(name: "path", value: "settings:/kef/host/standbyMode"), .init(name: "roles", value: "value")]
-  guard let url = c.url else { return nil }
-  var req = URLRequest(url: url, timeoutInterval: 3); req.cachePolicy = .reloadIgnoringLocalCacheData
-  let sem = DispatchSemaphore(value: 0); var mode: String?
-  URLSession.shared.dataTask(with: req) { data, _, _ in
-    if let data, let a = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] { mode = a.first?["kefStandbyMode"] as? String }
-    sem.signal()
-  }.resume()
-  sem.wait()
-  // "standby_20mins", "standby_30mins", "standby_60mins"; "standby_none" = never.
-  guard let mode, let r = mode.range(of: #"\d+"#, options: .regularExpression) else { return nil }
-  return Int(mode[r])
+  autoStandbyMinutes(fromMode: SpeakerSync.value("settings:/kef/host/standbyMode", timeout: 3) as? String)
 }

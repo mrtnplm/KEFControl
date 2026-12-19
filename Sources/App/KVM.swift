@@ -136,18 +136,7 @@ func learnDeskHub() {
 
 /// The speaker's volume right now, or nil. Synchronous: call off the main thread.
 func kefVolumeSync(timeout: TimeInterval) -> Int? {
-  guard !host.isEmpty else { return nil }
-  var c = URLComponents(); c.scheme = "http"; c.host = host; c.path = "/api/getData"
-  c.queryItems = [.init(name: "path", value: "player:volume"), .init(name: "roles", value: "value")]
-  guard let url = c.url else { return nil }
-  var req = URLRequest(url: url, timeoutInterval: timeout); req.cachePolicy = .reloadIgnoringLocalCacheData
-  let sem = DispatchSemaphore(value: 0); var out: Int?
-  URLSession.shared.dataTask(with: req) { data, _, _ in
-    if let data, let a = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] { out = a.first?["i32_"] as? Int }
-    sem.signal()
-  }.resume()
-  sem.wait()
-  return out
+  SpeakerSync.value("player:volume", timeout: timeout) as? Int
 }
 
 /// Note the volume while this Mac still has the speaker: every 10 s while on (kvmPoll), and once more
@@ -173,13 +162,9 @@ func markHandedOver() { prefs.set(true, forKey: "kvmHandedOver") }
 func powerOnVolume() -> Int {
   defer { prefs.set(false, forKey: "kvmHandedOver") }
   let mine = prefs.integer(forKey: "kvmVolume")
-  // Hub not learned: this power-on may be the display fooling us while the other Mac plays. Don't touch its volume.
-  if kvmMode && kvmHub.isEmpty { return 0 }
-  if kvmMode && prefs.bool(forKey: "kvmHandedOver") && mine > 0 {
-    log("desk back: restoring this Mac's volume \(mine)")
-    return mine
-  }
-  return kefVolume
+  let handedOver = prefs.bool(forKey: "kvmHandedOver")
+  if kvmMode && !kvmHub.isEmpty && handedOver && mine > 0 { log("desk back: restoring this Mac's volume \(mine)") }
+  return powerOnVolume(kvmMode: kvmMode, hubLearned: !kvmHub.isEmpty, handedOver: handedOver, kvmVolume: mine, startVolume: kefVolume)
 }
 
 // MARK: suggest KVM mode

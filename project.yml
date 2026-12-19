@@ -28,6 +28,7 @@ targets:
     platform: macOS
     sources:
       - Sources/App
+      - Sources/Logic
       - Sources/Shared
       - path: Resources/AppIcon.icns
         buildPhase: resources
@@ -86,3 +87,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mrtnplm.kefcontrol.widgets
         PRODUCT_NAME: KEFControlWidgets
+  # The decisions in Sources/Logic, tested on their own: no host app, so nothing launches and no speaker is touched.
+  # Run: scripts/test.sh
+  KEFControlTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Sources/Logic
+      - Tests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mrtnplm.kefcontrol.tests
+        PRODUCT_NAME: KEFControlTests
+        GENERATE_INFOPLIST_FILE: YES
+    scheme:
+      testTargets:
+        - KEFControlTests
