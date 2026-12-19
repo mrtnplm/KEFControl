@@ -56,7 +56,7 @@ struct PowerButton: View {
   @State private var hover = false
   var body: some View {
     Button { Haptics.done(); action() } label: {
-      if #available(macOS 26, *) {
+      if #available(macOS 26, *), !previewMode {
         Image(systemName: "power")
           .font(.system(size: 13, weight: .bold))
           .frame(width: 20, height: 20)
@@ -90,7 +90,10 @@ struct MainView: View {
   @State private var retrying = false
   /// Preview renders choose whether the one-time tips show, without touching the saved choice.
   var previewTips: Bool? = nil
-  var showsTips: Bool { (previewTips ?? !tipsSeen) && !speakerHost.isEmpty && model.isOn }
+  /// Preview renders: show the first-run state without forgetting the chosen speaker.
+  var previewSetup = false
+  var noSpeaker: Bool { previewSetup || speakerHost.isEmpty }
+  var showsTips: Bool { (previewTips ?? !tipsSeen) && !noSpeaker && model.isOn }
   @AppStorage("startVolume", store: prefs) var startVolume = 50   // the tick on the volume slider
   @ObservedObject var updates = Updates.shared.model
   let openSettings: () -> Void
@@ -103,7 +106,7 @@ struct MainView: View {
 
   var statusText: String {
     if model.away { return deskSwitchedAway() ? "Monitor is on another computer" : "Away from your desk" }
-    if host.isEmpty { return "No speaker chosen" }
+    if noSpeaker { return "No speaker chosen" }
     if let n = model.notice { return n }
     if !model.loaded { return "Connecting…" }
     if model.pending == .waking { return "Waking up…" }
@@ -134,7 +137,7 @@ struct MainView: View {
       if model.away {
         awayPanel.panelTransition()
       } else {
-      if speakerHost.isEmpty {
+      if noSpeaker {
         setupPanel.panelTransition()
       } else if model.loaded && !model.reachable && !model.busy {
         notFoundPanel.panelTransition()
@@ -142,10 +145,10 @@ struct MainView: View {
       if showsTips {
         tipsCard.panelTransition()
       }
-      if showsStandbyPanel {
+      if showsStandbyPanel && !noSpeaker {
         standbyPanel.panelTransition()
       }
-      if model.isOn {
+      if model.isOn && !noSpeaker {
         Group {
           sourcePicker
           volumeRow
@@ -201,7 +204,7 @@ struct MainView: View {
         .accessibilityElement(children: .combine)
       }
       Spacer(minLength: 4)
-      if !model.away && !showsStandbyPanel {
+      if !model.away && !showsStandbyPanel && !noSpeaker {
         PowerButton(isOn: model.isOn || model.pending == .waking, busy: model.busy, enabled: model.reachable && !model.busy) {
           model.setPower(!model.isOn)
         }
@@ -511,7 +514,7 @@ struct MainView: View {
   /// automatic switching is never a mystery. Before anything happened: the keep-alive state.
   var footer: some View {
     HStack(spacing: 6) {
-      if let a = model.activity.first, !model.away {
+      if let a = model.activity.first, !model.away, !noSpeaker {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
           HStack(spacing: 5) {
             Image(systemName: a.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)

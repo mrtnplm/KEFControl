@@ -5,54 +5,104 @@
 <h1 align="center">KEFControl</h1>
 
 <p align="center">
-  A small menu bar app for KEF wireless speakers connected to a Mac over USB.<br>
-  It turns the speaker on and off with your Mac, stops the crackle when sound starts after silence, and gives you the speaker's controls in the menu bar.
+  <b>Your KEF speaker, in step with your Mac.</b><br>
+  A free menu bar app for KEF wireless speakers connected over USB. The speaker turns on when you sit down and off when you leave. No more crackle after silence, and every control is one click away.
 </p>
 
 <p align="center">
-  <a href="https://github.com/mrtnplm/KEFControl/releases/latest"><b>Download the latest release</b></a> · <a href="CHANGELOG.md">What's new</a> · macOS 15 or later · Apple silicon and Intel
+  <a href="https://github.com/mrtnplm/KEFControl/releases/latest"><img src="https://img.shields.io/github/v/release/mrtnplm/KEFControl?label=Download&style=for-the-badge&color=0A84FF" alt="Download the latest release"></a>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/main-light.png" width="340" alt="KEFControl menu, light mode">
-  &nbsp;
-  <img src="docs/screenshots/main-dark.png" width="340" alt="KEFControl menu, dark mode">
+  macOS 15 or later · Made for macOS Tahoe · Apple silicon and Intel · Notarized by Apple · Free and open source (MIT)<br>
+  <a href="CHANGELOG.md">What's new in 1.6</a>
 </p>
 
-## What it does
+<p align="center">
+  <img src="docs/screenshots/hero.png" width="900" alt="The KEFControl menu in light and dark mode, open under its menu bar icon">
+</p>
 
-- **Follows your Mac.** When you unlock or wake the Mac, the speaker turns on, switches to USB and becomes the sound output. When you lock it or it sleeps, the speaker goes to standby.
-- **No crackle after silence.** Many USB DACs lose their lock when nothing plays and pop when sound starts again. KEFControl sends silence to the speaker while it's on, so the connection stays locked. It can also hold the stream at 48 kHz / 24-bit so apps don't switch it.
-- **Stays on while you use it.** The speaker's own auto-standby turns it off after a while without sound, even with the Mac in use. KEFControl turns it back on. If you've stepped away from an unlocked Mac, it lets the speaker rest and turns it on again the moment you're back. If you switch it off yourself (remote, KEF Connect, the speaker's button or the menu), it stays off until you next unlock.
-- **Quick control from the menu bar.** Right-click the icon for power, sources, mute and Quit. Scroll on it to change the volume. Click the speaker symbol next to the volume slider to mute.
-- **Two clear volumes.** The menu's slider is the speaker's own volume right now. It follows changes made anywhere else (remote, KEF Connect) within a second. **Volume at power-on** in Settings (50 by default) is where the speaker starts each time it turns on, so the Mac's volume keys always have room. It shows as a small tick on the menu's slider. Set it all the way left to keep the last volume.
-- **Headset handoff.** Choose headphones as the output and the speaker goes to standby. Switch back and it comes back on.
-- **Only at your desk.** Optionally, it only acts when a chosen display is connected, matched by serial number. Unlocking somewhere else won't power on a speaker you can't hear. Away from the desk the menu bar icon is dimmed and the speaker is left alone. A display that blinks off for a moment doesn't count as leaving.
+## Why you'll like it
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>🔌 It just turns on</h3>
+      Unlock your Mac and the speaker wakes, switches to USB and becomes the sound output. Lock it, or let it sleep, and the speaker goes to standby. You never reach for the remote.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🤫 Silence, not crackle</h3>
+      USB speakers often pop or crackle when sound starts after a quiet moment. KEFControl keeps the connection alive with silence, so the first note is as clean as the rest.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🎛️ Every control, one click</h3>
+      Power, sources, the speaker's own volume, mute and its tuning (desk, wall, bass, treble) are all in the menu bar. Scroll on the icon for volume, or right-click it for quick controls.
+    </td>
+  </tr>
+</table>
+
+## A closer look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/setup.png" alt="Choosing a speaker from the menu on first launch"></td>
+    <td width="50%" valign="middle">
+      <h3>Set up in one click</h3>
+      Open the menu for the first time and it lists the KEF speakers on your network. Click <b>Use</b> and that's it. If there's only one, KEFControl picks it by itself. A short welcome then explains what it does on its own.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="middle">
+      <h3>Always says why</h3>
+      KEFControl acts by itself, so it tells you what it did: "Turned on when you unlocked", "Standby while AirPods Pro plays", "Turned back on after its auto-standby". The latest is at the bottom of the menu, and <b>Settings → Behaviour</b> keeps the last few.
+    </td>
+    <td width="50%"><img src="docs/screenshots/activity.png" alt="Settings, Behaviour tab, with Recent activity"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/tuning.png" alt="Treble slider in the tuning panel"></td>
+    <td width="50%" valign="middle">
+      <h3>Your sound, saved on the speaker</h3>
+      Tell it where the speaker stands with <b>Stand</b>, <b>Desk</b> or <b>Wall</b>, switch on <b>Night</b> for lighter bass after dark, and fine-tune desk, wall, bass and treble. Changes go straight to the speaker, so they hold for every source, and <b>Undo</b> is right there.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="middle">
+      <h3>Steps aside for your headphones</h3>
+      Pick AirPods or a headset as the output and the speaker goes to standby. Switch back and it's on again.
+    </td>
+    <td width="50%"><img src="docs/screenshots/handoff.png" alt="Standby while AirPods Pro is the output, with a Use speaker button"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/settings.png" alt="Settings, Speaker tab, in dark mode"></td>
+    <td width="50%" valign="middle">
+      <h3>Settings that make sense</h3>
+      Choose the speaker, the desk display it belongs to and the volume it starts at. Let the keyboard's volume keys control the speaker. Everything is laid out like System Settings, with a sensible default for each option.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="middle">
+      <h3>Widgets, Control Center and Shortcuts</h3>
+      A desktop widget shows the status and has a power button and the sources. On macOS 26 there's a power toggle for Control Center and the menu bar. Shortcuts and Siri can turn the speaker on or off and switch sources, and <b>⌃⌥⌘K</b> toggles it from anywhere.
+    </td>
+    <td width="50%"><img src="docs/screenshots/widget-medium.png" alt="Medium widget with power and sources"></td>
+  </tr>
+</table>
+
+## Everything it does
+
+- **Follows your Mac.** On when you unlock or wake the Mac, standby when you lock it or it sleeps. It switches the speaker to USB and makes it the sound output.
+- **No crackle after silence.** It streams silence while the speaker is on, so its USB connection never drops out. It can also hold the stream at 48 kHz / 24-bit so apps can't switch it.
+- **Stays on while you're there.** The speaker's own auto-standby turns it off after a while without sound, even while you're working. KEFControl turns it back on. If you've stepped away, it lets the speaker rest and wakes it the moment you're back. If you switch it off yourself, it stays off until you next unlock.
+- **Only at your desk.** Optionally, it only acts when your desk display is connected (matched by serial number), so unlocking a laptop elsewhere never wakes a speaker you can't hear. A display that blinks off for a moment doesn't count.
 - **Shared monitor (KVM).** If your monitor switches between computers and the speaker is on its USB, the speaker follows the monitor. See [Monitor with a KVM switch](#monitor-with-a-kvm-switch).
-- **Speaker tuning.** Change desk mode, wall mode, bass extension and treble right in the menu. The settings are saved on the speaker.
-- **Source switching.** Switch between USB, Wi-Fi, Bluetooth, TV and optical.
-- **Widgets and Control Center.** A desktop widget with status, a power button and the sources, and a power toggle for Control Center or the menu bar (macOS 26).
-- **Shortcuts and Siri.** Turn on, standby, toggle and switch source, for Shortcuts, Siri and Spotlight.
-- **Keyboard shortcut.** Press ⌃⌥⌘K anywhere to turn the speaker on or off.
+- **Two clear volumes.** The menu's slider is the speaker's own volume, live, even when you change it with the remote or KEF Connect. **Volume at power-on** is where it starts each time, shown as a small tick on the slider.
+- **Headset handoff.** Standby while headphones are the output, back on when you switch back.
+- **Speaker tuning.** Placement presets, Night, desk and wall compensation, bass extension and treble, saved on the speaker.
+- **Sources.** USB, Wi-Fi, Bluetooth, TV and Optical. When something else is playing, **Use This Mac** brings it back in one click.
+- **Quick control.** Right-click the menu bar icon for power, sources, mute and Quit. Scroll on it for volume. Optionally, the keyboard's volume keys set the speaker's volume.
+- **Keeps itself up to date,** signed and notarized, with one click.
 - **Light on your Mac.** It follows the speaker's own live updates instead of polling, and goes quiet while the Mac is locked or asleep.
-
-<p align="center">
-  <img src="docs/screenshots/tune-treble.png" width="300" alt="Treble slider">
-  &nbsp;
-  <img src="docs/screenshots/tune-desk-dark.png" width="300" alt="Desk mode, dark mode">
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/widget-medium.png" width="364" alt="Medium widget">
-  &nbsp;
-  <img src="docs/screenshots/widget-small-dark.png" width="170" alt="Small widget in standby, dark mode">
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/settings-light.png" width="340" alt="Settings">
-  &nbsp;
-  <img src="docs/screenshots/standby-light.png" width="340" alt="Standby while a headset is in use">
-</p>
+- **Made for macOS Tahoe, and for everyone.** It has Liquid Glass and the system's own controls. VoiceOver, keyboard control, Reduce Motion, Increase Contrast and Reduce Transparency all work.
 
 ## Install
 
@@ -110,7 +160,7 @@ cd KEFControl
 
 You need Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The Xcode project is generated from `project.yml`. Without a signing identity, the app is signed ad hoc, which runs on your own Mac, but the widgets then can't read the app's status. Set `DEVELOPMENT_TEAM`, `SIGN_IDENTITY` and `INSTALL_DIR` in a git-ignored `local.env` to sign with your own team. `scripts/release.sh` makes the release DMG (it needs [dmgbuild](https://github.com/dmgbuild/dmgbuild): `pipx install dmgbuild`) and adds it to `appcast.xml` with `scripts/appcast.py`, using the release notes from `CHANGELOG.md`. `scripts/test.sh` runs the unit tests for the app's decisions (stay on, desk display grace, USB repair, volume at power-on, diagnostics redaction); they never start the app or touch a speaker. `scripts/test-update.sh` checks the whole update path on your Mac without any clicks: it installs the current version, lets it update itself from a newer DMG served on `localhost`, then puts it back. Both need Sparkle's signing key in your Keychain (`generate_keys --account kefcontrol`), and a build signed with a different key can't update the official app.
 
-`KEFControl --render-preview <dir>` renders every screen to PNG without touching the speaker. That is how the screenshots above were made.
+`KEFControl --render-preview <dir>` renders every screen to PNG without touching the speaker, and `tools/make-showcase.swift` places the renders on the backdrops you see above.
 
 ## How it talks to the speaker
 
