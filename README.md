@@ -143,11 +143,51 @@ Good to know:
 
 Built and tested with the **KEF LSX II** on firmware 3.1. It should work with other speakers on KEF's W2 platform that have USB audio input and the same local API, such as the LSX II LT, LS50 Wireless II and LS60 Wireless, but those haven't been tested. Reports are welcome.
 
+## Questions
+
+<details>
+<summary><b>Do I still need the KEF Connect app?</b></summary>
+
+Only once, to put the speaker on your Wi-Fi. KEFControl talks to the speaker over your local network, so the speaker and the Mac need to be on the same network. KEF Connect, the remote and the speaker's buttons keep working, and KEFControl shows their changes live.
+</details>
+
+<details>
+<summary><b>Does it work without the USB cable?</b></summary>
+
+KEFControl is made for a speaker that plays from the Mac over USB: it switches the speaker to USB, makes it the Mac's output and keeps that connection free of crackle. If you only stream over Wi-Fi or Bluetooth, KEF Connect is the better fit.
+</details>
+
+<details>
+<summary><b>Which speakers does it work with?</b></summary>
+
+It's tested on the KEF LSX II. Other KEF speakers with a USB input and the same local API should work too. See [Supported speakers](#supported-speakers), and please [tell us](https://github.com/mrtnplm/KEFControl/issues/new?template=speaker_report.yml) how yours does.
+</details>
+
+<details>
+<summary><b>Is it safe? What does it send, and where?</b></summary>
+
+It talks only to the speaker you choose, on your own network. If you allow update checks, it also reads the update feed from this repository on GitHub about once a day. Nothing else leaves your Mac: no accounts, no analytics. The details are in [SECURITY.md](SECURITY.md).
+</details>
+
+<details>
+<summary><b>Will it slow down my Mac or drain the battery?</b></summary>
+
+No. It listens to the speaker's own live updates instead of asking over and over, and it goes quiet while the Mac is locked or asleep. The silent stream that prevents the crackle only runs while the speaker is on and connected to the Mac.
+</details>
+
+<details>
+<summary><b>I use a laptop. Will it wake the speaker when I'm somewhere else?</b></summary>
+
+Not if you choose your desk display in <b>Settings → Speaker</b>: then KEFControl only acts when that display is connected. Away from it, the menu bar icon dims and the speaker is left alone.
+</details>
+
 ## Feedback
 
 - 💡 [Request a feature](https://github.com/mrtnplm/KEFControl/issues/new?template=feature_request.yml)
 - 🐞 [Report a bug](https://github.com/mrtnplm/KEFControl/issues/new?template=bug_report.yml)
 - 🔊 [Tell us how it works with your speaker](https://github.com/mrtnplm/KEFControl/issues/new?template=speaker_report.yml)
+
+Want to help with the code? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Build it yourself
 
