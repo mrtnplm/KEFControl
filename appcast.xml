@@ -5,5 +5,20 @@
     <link>https://github.com/mrtnplm/KEFControl</link>
     <description>Updates for KEFControl. Each release is added here when it's published.</description>
     <language>en</language>
+    <item>
+      <title>KEFControl 1.4</title>
+      <link>https://github.com/mrtnplm/KEFControl/releases/tag/v1.4</link>
+      <pubDate>Sat, 19 Dec 2026 19:20:22 GMT</pubDate>
+      <sparkle:version>202612192018</sparkle:version>
+      <sparkle:shortVersionString>1.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+### New
+- **Updates inside the app.** KEFControl now finds new versions on its own and installs them in two clicks. When one is out, a small dot appears on the menu bar icon, and the update waits at the bottom of the menu: what's new, then **Install**, a download ring, **Restart Now**. It never interrupts you with a window. On its second launch it asks once whether to check automatically. Every update is checked against the project's signing key before it's installed.
+- **Settings in three tabs.** Settings had grown long. It's now split into **Speaker** (connection and sound), **Behaviour** (power, shortcut, headset handoff) and **About** (version, updates, diagnostics, log, reset). ⌘1, ⌘2 and ⌘3 switch tabs, and Settings opens where you left it.
+- **Livelier volume icon.** The speaker next to the volume slider fills its waves with the level, like Control Center.
+]]></description>
+      <enclosure url="https://github.com/mrtnplm/KEFControl/releases/download/v1.4/KEFControl-1.4.dmg" length="3688039" type="application/octet-stream" sparkle:edSignature="qiuAH6szrhl+cZAlOEpK6MHZ737UlcSp8D05oUhfeHWQ+X1QP25Sv6aDUwob87zt/XMuM1UP2ImgiMHd/55IAQ=="/>
+    </item>
   </channel>
 </rss>
