@@ -76,9 +76,11 @@ echo "built $APP ($VERSION)"
 if [[ "${1:-}" == "--install" ]]; then
   mkdir -p "$INSTALL_DIR"
   rm -rf "$INSTALL_DIR/KEFControl.app" && cp -R "$APP" "$INSTALL_DIR/"
-  # Restart: a LaunchAgent if you made one, otherwise quit and reopen the app.
+  # Restart. Quit every running copy first: after an in-app update, Sparkle starts the new version itself,
+  # outside a LaunchAgent, and that copy would make the fresh one quit ("already running").
+  pkill -x KEFControl 2>/dev/null || true; sleep 1
   if ! launchctl kickstart -k "gui/$(id -u)/com.mrtnplm.kefcontrol" 2>/dev/null; then
-    pkill -x KEFControl 2>/dev/null || true; sleep 1; open "$INSTALL_DIR/KEFControl.app"
+    open "$INSTALL_DIR/KEFControl.app"
   fi
   echo "installed $INSTALL_DIR/KEFControl.app"
 fi

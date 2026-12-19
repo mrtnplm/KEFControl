@@ -119,7 +119,7 @@ struct UpdateCard: View {
     case .available: return "KEFControl \(m.version) is available"
     case .downloading: return "Downloading \(m.version)"
     case .verifying: return "Checking the download"
-    case .ready: return "Ready to update"
+    case .ready: return m.restartsByItself ? "Restarting…" : "Ready to update"
     case .installing: return "Updating…"
     case .failed: return "Couldn't update"
     default: return ""
@@ -131,7 +131,7 @@ struct UpdateCard: View {
     case .available: return m.size > 0 ? "You have \(currentVersion) · \(mb(m.size))" : "You have \(currentVersion)"
     case .downloading: return m.size > 0 ? "\(mb(m.received)) of \(mb(m.size))" : mb(m.received)
     case .verifying: return "Making sure it's signed by the developer"
-    case .ready: return "KEFControl restarts in a second. The speaker stays as it is."
+    case .ready: return m.restartsByItself ? "Back in a second. The speaker stays as it is." : "KEFControl restarts in a second. The speaker stays as it is."
     case .installing: return "KEFControl will open again by itself"
     case .failed(let msg): return msg
     default: return ""
@@ -161,8 +161,12 @@ struct UpdateCard: View {
     case .verifying, .installing:
       ProgressView().progressViewStyle(.linear).tint(.accentColor)
     case .ready:
-      buttons(secondary: ("Later", { Updates.shared.later() }),
-              primary: ("Restart Now", { Haptics.tick(); Updates.shared.install() }))
+      if m.restartsByItself {
+        ProgressView().progressViewStyle(.linear).tint(.green)
+      } else {
+        buttons(secondary: ("Later", { Updates.shared.later() }),
+                primary: ("Restart Now", { Haptics.tick(); Updates.shared.install() }))
+      }
     case .failed:
       buttons(secondary: ("Dismiss", { Updates.shared.dismissError() }),
               primary: ("Try Again", { Updates.shared.dismissError(); Updates.shared.checkNow() }))
