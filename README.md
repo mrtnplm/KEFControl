@@ -60,7 +60,9 @@
 
 The app lives only in the menu bar, with no Dock icon. It adds itself to **Open at login** on first launch; you can turn that off in Settings. If exactly one KEF speaker is on your network, it is picked automatically. Otherwise, choose yours in **Settings → Speaker**.
 
-> **"Apple could not verify KEFControl"?** Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once.
+Releases from 1.4 on are notarized by Apple and open straight away.
+
+> **Installing 1.3 or older and macOS says "Apple could not verify KEFControl"?** Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once.
 
 ### Updates
 
