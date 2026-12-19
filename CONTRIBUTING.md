@@ -35,4 +35,4 @@ Where things are:
 - Never commit anything personal: speaker names or addresses, display serials, team IDs or signing identities. Those go in the git-ignored `local.env`.
 - Run `scripts/test.sh` before you push.
 
-By contributing you agree that your work is released under the [MIT License](LICENSE).
+Please follow the [code of conduct](CODE_OF_CONDUCT.md). By contributing you agree that your work is released under the [MIT License](LICENSE).
