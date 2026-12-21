@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.1
+
+### Fixed
+- **AirPods no longer lose the sound right after they connect.** While AirPods connect, macOS can switch to the Mac's own speakers for a second. KEFControl took that as "headset gone", turned the speaker back on and took the sound back, which could stop playback. Now the speaker only comes back once the headset has really been gone for a few seconds. Picking the Mac's own speakers while the headset is still connected leaves the speaker off.
+- **The speaker comes back from a headset at the volume it had.** Before, it was reset to **Volume at power-on**, as if you had just unlocked.
+
+### Changed
+- **A new app icon:** an original two-way speaker, layered for Liquid Glass on macOS Tahoe.
+
 ## 1.6 (2026-12-19)
 
 The biggest update yet, and all about how KEFControl looks and feels. On macOS Tahoe the menu is now made of Liquid Glass and sits alongside Control Center and the Sound menu. The controls are the system's own, so the keyboard and VoiceOver work everywhere. KEFControl now also explains itself: it tells you what it did and why, sets itself up in one click, and puts the speaker's sound a click away.

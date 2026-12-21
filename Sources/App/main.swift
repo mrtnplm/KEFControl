@@ -312,14 +312,50 @@ func defaultOutputChanged() {
     let now = defaultOutput()
     guard now == d else { return }   // superseded by a newer change
     if handedOff {
-      if !countsAsHeadset(d) { handedOff = false; log("handoff ended: \(name(d))"); update("headset gone") }
-      else if handoffTarget != name(d) { handoffTarget = name(d); log("handoff now \(handoffTarget)"); menuRefresh() }
+      if !countsAsHeadset(d) { watchHeadsetLeaving(d) }
+      else if handoffTarget != name(d) {
+        handoffTarget = name(d); prefs.set(deviceUID(d), forKey: "handoffUID")
+        log("handoff now \(handoffTarget)"); menuRefresh()
+      }
       return
     }
     guard handoffEnabled, active, let kef = findDevice(), isAlive(kef), d != kef, countsAsHeadset(d) else { return }
     handedOff = true; handoffTarget = name(d)
     update("output -> \(handoffTarget)")
   }
+}
+
+/// The output moved from the headset to a non-headset (built-in or display speakers). AirPods blip through
+/// the built-in speakers while they connect, and taking the KEF back then yanks the sound off them. So the
+/// handoff ends only once the headset itself has been gone for 3 s. While it's still connected, this is a
+/// blip or a deliberate pick of those speakers: the KEF stays off, and we keep watching in case it leaves.
+var headsetWatch = 0
+func watchHeadsetLeaving(_ d: AudioObjectID) {
+  headsetWatch += 1
+  let token = headsetWatch
+  var goneFor = 0, noted = false
+  func check() {
+    guard token == headsetWatch, handedOff, defaultOutput() == d else { return }   // superseded
+    let uid = prefs.string(forKey: "handoffUID") ?? ""
+    if let h = device(uid: uid), isAlive(h) {
+      goneFor = 0
+      if !noted { noted = true; log("output -> \(name(d)) while \(handoffTarget) is still connected: speaker stays off") }
+    } else {
+      goneFor += 1
+      if goneFor >= 3 { handedOff = false; log("handoff ended: \(handoffTarget) gone, \(name(d)) chosen"); update("headset gone"); return }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { check() }
+  }
+  check()
+}
+func device(uid: String) -> AudioObjectID? {
+  guard !uid.isEmpty else { return nil }
+  var a = addr(kAudioHardwarePropertyDevices)
+  var size: UInt32 = 0
+  guard AudioObjectGetPropertyDataSize(systemObject, &a, 0, nil, &size) == noErr else { return nil }
+  var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+  guard AudioObjectGetPropertyData(systemObject, &a, 0, nil, &size, &ids) == noErr else { return nil }
+  return ids.first { deviceUID($0) == uid }
 }
 
 /// Menu bar "Use speaker": end any handoff, power on, and make the KEF the output.
@@ -514,11 +550,17 @@ func standbyUnlessBusy(attempts: Int, timeout: TimeInterval, gen: Int? = nil) ->
 
 var sigterm: DispatchSourceSignal?   // kept alive for the app's lifetime
 
+/// The KEF's volume when we handed off to a headset (0 = none). Our own standby isn't a new session:
+/// coming back from the headset restores this instead of "Volume at power-on". Only touched on apiQueue.
+var handoffVolume = 0
+
 /// Turn the speaker on for a power-on decision (source usb, then the power-on volume).
 func powerOnSpeaker(force: Bool, gen: Int) {
   let handover = kvmMode && prefs.bool(forKey: "kvmHandedOver")
-  let vol = powerOnVolume()
+  let startVol = powerOnVolume()
   apiQueue.async {
+    let back = handoffVolume; handoffVolume = 0
+    let vol = back > 0 ? back : startVol
     // Someone streaming on another source: leave it, as lock and sleep do ("Use speaker" still takes it).
     // Already on usb (an app restart, a long display blink): keep the level the user has.
     let src = currentSourceSync(timeout: 2)
@@ -575,12 +617,14 @@ func update(_ why: String, syncOff: Bool = false) {
       noteActivity("Left on for the other computer", symbol: "display.2")
       markHandedOver()
     }
-    else if syncOff { noteActivity(on: false, why: why); standbyUnlessBusy(attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
+    else if syncOff { noteActivity(on: false, why: why); apiQueue.async { handoffVolume = 0 }; standbyUnlessBusy(attempts: 1, timeout: 3) }   // direct: never queued behind a power-on
     else {
       noteActivity(on: false, why: why)
       standbyPending = true
       if why == "undocked" { watchForOtherComputer() }
+      let toHeadset = why.hasPrefix("output ->")
       apiQueue.async {
+        handoffVolume = toHeadset ? (SpeakerSync.value("player:volume", timeout: 2) as? Int ?? 0) : 0
         let ok = standbyUnlessBusy(attempts: 2, timeout: 5, gen: gen)
         DispatchQueue.main.async { if gen == currentPowerGen() && ok { standbyPending = false } }
       }
