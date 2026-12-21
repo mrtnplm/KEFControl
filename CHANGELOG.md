@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.1
+## 1.6.1 (2026-12-21)
 
 ### Fixed
 - **AirPods no longer lose the sound right after they connect.** While AirPods connect, macOS can switch to the Mac's own speakers for a second. KEFControl took that as "headset gone", turned the speaker back on and took the sound back, which could stop playback. Now the speaker only comes back once the headset has really been gone for a few seconds, or once the sound has stayed on something else for a few seconds. While it waits, the menu says so.
