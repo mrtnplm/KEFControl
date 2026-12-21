@@ -53,6 +53,7 @@ final class MenuBar: NSObject, NSPopoverDelegate {
       let kefs = finder.outputs.filter { $0.maker.uppercased().contains("KEF") }
       if kefs.count == 1 { prefs.set(kefs[0].name, forKey: "audioDevice") }
       log("first run: picked \(s.label) (\(s.host))")
+      adoptDeskDisplayIfObvious()
       identityChanged("speaker")
       model.reset(); await model.refresh(); refreshIcon()
     }

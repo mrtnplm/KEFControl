@@ -3,8 +3,12 @@
 ## 1.6.1
 
 ### Fixed
-- **AirPods no longer lose the sound right after they connect.** While AirPods connect, macOS can switch to the Mac's own speakers for a second. KEFControl took that as "headset gone", turned the speaker back on and took the sound back, which could stop playback. Now the speaker only comes back once the headset has really been gone for a few seconds. Picking the Mac's own speakers while the headset is still connected leaves the speaker off.
+- **AirPods no longer lose the sound right after they connect.** While AirPods connect, macOS can switch to the Mac's own speakers for a second. KEFControl took that as "headset gone", turned the speaker back on and took the sound back, which could stop playback. Now the speaker only comes back once the headset has really been gone for a few seconds, or once the sound has stayed on something else for a few seconds. While it waits, the menu says so.
 - **The speaker comes back from a headset at the volume it had.** Before, it was reset to **Volume at power-on**, as if you had just unlocked.
+- **A headset you pick while the speaker is still waking up counts.** Before, the speaker took the sound back as soon as it was ready. The same goes for a headset that connects while the Mac is locked: unlocking leaves the speaker off.
+- **The speaker comes back when a headset dies.** If macOS then moved the sound to another USB or Bluetooth device, KEFControl took that as a new headset and left the speaker off.
+- **Moving the sound to a device that isn't on your headset list ends the pause without taking the sound back.** The speaker wakes, and the sound stays where you put it.
+- **First run on a laptop picks the desk display** when exactly one external display is connected, so the speaker doesn't turn on away from the desk. Change it in Settings.
 
 ### Changed
 - **A new app icon:** an original two-way speaker, layered for Liquid Glass on macOS Tahoe.

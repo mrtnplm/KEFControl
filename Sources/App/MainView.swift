@@ -116,7 +116,7 @@ struct MainView: View {
       if model.source == "usb" { return shortFormat.map { "On · USB · \($0)" } ?? "On · USB" }
       return "On · \(sourceLabel)"
     }
-    if model.handedOff { return "Standby · \(model.handoffTarget)" }
+    if model.handedOff { return model.handoffParked ? "Paused · \(model.handoffTarget) still connected" : "Standby · \(model.handoffTarget)" }
     return "Standby"
   }
   /// Green on, gray at rest (standby, away), accent while busy, orange when something needs a look,
@@ -408,7 +408,7 @@ struct MainView: View {
         HStack(spacing: 8) {
           Image(systemName: "headphones").foregroundStyle(.secondary)
             .bounceOnAppear(when: Date().timeIntervalSince(model.handedOffAt) < 5)   // only just handed off, not on every open
-          Text("Paused while \(model.handoffTarget) is the output").font(.system(size: 11.5)).foregroundStyle(.secondary)
+          Text(model.handoffParked ? "Paused: \(model.handoffTarget) is still connected" : "Paused while \(model.handoffTarget) is the output").font(.system(size: 11.5)).foregroundStyle(.secondary)
             .lineLimit(1).truncationMode(.middle)
           Spacer()
         }

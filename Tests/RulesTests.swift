@@ -170,3 +170,23 @@ final class ActivityTests: XCTestCase {
     XCTAssertEqual(activityText(on: false, why: "reset behaviour").text, "Standby")
   }
 }
+
+final class HeadsetLeaveTests: XCTestCase {
+  func testAirPodsConnectBlipWaits() {
+    // Seen: output -> AirPods, 2 s later the Mac's own speakers for a moment, then AirPods again.
+    XCTAssertEqual(judgeHeadsetLeave(sinceOnHeadset: 2, headsetPresent: true, onOtherFor: 0, headsetGoneFor: 0), .wait)
+    XCTAssertEqual(judgeHeadsetLeave(sinceOnHeadset: 10, headsetPresent: true, onOtherFor: 8, headsetGoneFor: 0), .wait)
+  }
+  func testTheBlipProtectionRunsOut() {
+    // Output stayed on the Mac's speakers with the AirPods still connected: the speaker must come back.
+    XCTAssertEqual(judgeHeadsetLeave(sinceOnHeadset: 15, headsetPresent: true, onOtherFor: 13, headsetGoneFor: 0), .movedAway)
+  }
+  func testLeavingALongUsedHeadsetSettlesFirst() {
+    XCTAssertEqual(judgeHeadsetLeave(sinceOnHeadset: 600, headsetPresent: true, onOtherFor: 2, headsetGoneFor: 0), .wait)
+    XCTAssertEqual(judgeHeadsetLeave(sinceOnHeadset: 605, headsetPresent: true, onOtherFor: 5, headsetGoneFor: 0), .movedAway)
+  }
+  func testHeadsetGoneForThreeSecondsEnds() {
+    XCTAssertEqual(judgeHeadsetLeave(sinceOnHeadset: 1, headsetPresent: false, onOtherFor: 1, headsetGoneFor: 2), .wait)
+    XCTAssertEqual(judgeHeadsetLeave(sinceOnHeadset: 1, headsetPresent: false, onOtherFor: 3, headsetGoneFor: 3), .headsetGone)
+  }
+}

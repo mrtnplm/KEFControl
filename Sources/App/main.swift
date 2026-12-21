@@ -287,16 +287,35 @@ func countsAsHeadset(_ id: AudioObjectID) -> Bool {
 var handedOff = false {
   didSet {
     guard handedOff != oldValue else { return }
-    if handedOff { prefs.set(deviceUID(defaultOutput()), forKey: "handoffUID") } else { prefs.removeObject(forKey: "handoffUID") }
+    if handedOff { prefs.set(deviceUID(defaultOutput()), forKey: "handoffUID"); handoffOnHeadsetAt = Date() }
+    else { prefs.removeObject(forKey: "handoffUID"); handoffParked = false }
   }
 }
-/// At start: still on the headset we handed off to? Then stay handed off.
+/// When the output last arrived on the headset: a move away soon after is AirPods connecting, not a choice.
+var handoffOnHeadsetAt = Date.distantPast
+/// Handed off, but the output is on something else while the headset is still connected (shown in the menu).
+var handoffParked = false { didSet { if handoffParked != oldValue { menuRefresh() } } }
+/// When the KEF's audio device last vanished: the output moving right after that is macOS falling back.
+var kefGoneAt = Date.distantPast
+/// The KEF is up, or gone long enough that an output change isn't macOS falling back from it.
+/// Never seen yet (still booting after launch or unlock) counts as gone long ago.
+func outputChangeIsAChoice() -> Bool {
+  if let kef = findDevice(), isAlive(kef) { return true }
+  return Date().timeIntervalSince(kefGoneAt) > 3
+}
+/// At start: still on the headset we handed off to? Then stay handed off. On something else while that
+/// headset is still connected: handed off, and watch as if the output had just left it.
 func restoreHandoff() {
   guard let uid = prefs.string(forKey: "handoffUID") else { return }
   let d = defaultOutput()
   if handoffEnabled, deviceUID(d) == uid, countsAsHeadset(d) {
     handedOff = true; handoffTarget = name(d)
     log("handoff restored: \(handoffTarget)")
+  } else if handoffEnabled, !isDeliberate(d), let h = device(uid: uid), isAlive(h) {
+    handedOff = true; handoffTarget = name(h)
+    prefs.set(uid, forKey: "handoffUID")   // didSet stored the current output's
+    log("handoff restored: \(handoffTarget), output on \(name(d))")
+    watchHeadsetLeaving(d)
   } else { prefs.removeObject(forKey: "handoffUID") }
 }
 var handoffTarget = ""
@@ -312,37 +331,65 @@ func defaultOutputChanged() {
     let now = defaultOutput()
     guard now == d else { return }   // superseded by a newer change
     if handedOff {
-      if !countsAsHeadset(d) { watchHeadsetLeaving(d) }
-      else if handoffTarget != name(d) {
+      if !countsAsHeadset(d) { watchHeadsetLeaving(d); return }
+      if handoffTarget != name(d) {
+        // The headset died and macOS fell back to another device: not a choice, so watch the old one leave.
+        let old = prefs.string(forKey: "handoffUID") ?? ""
+        if let h = device(uid: old), isAlive(h) {} else { watchHeadsetLeaving(d); return }
         handoffTarget = name(d); prefs.set(deviceUID(d), forKey: "handoffUID")
-        log("handoff now \(handoffTarget)"); menuRefresh()
+        log("handoff now \(handoffTarget)")
       }
+      handoffOnHeadsetAt = Date(); handoffParked = false; menuRefresh()
       return
     }
-    guard handoffEnabled, active, let kef = findDevice(), isAlive(kef), d != kef, countsAsHeadset(d) else { return }
-    handedOff = true; handoffTarget = name(d)
-    update("output -> \(handoffTarget)")
+    guard handoffEnabled, countsAsHeadset(d), outputChangeIsAChoice() else { return }
+    if active {
+      handedOff = true; handoffTarget = name(d)
+      update("output -> \(handoffTarget)")
+    } else if screenIsLocked(), isDocked(), Date().timeIntervalSince(wokeAt) > 10 {
+      // Locked: a headset that connects now is still the output at unlock, so stay off then.
+      // Not just after a wake: USB devices come back then and macOS may shuffle its fallback output.
+      handedOff = true; handoffTarget = name(d)
+      log("handoff while locked: \(handoffTarget)"); menuRefresh()
+    }
   }
 }
 
 /// The output moved from the headset to a non-headset (built-in or display speakers). AirPods blip through
-/// the built-in speakers while they connect, and taking the KEF back then yanks the sound off them. So the
-/// handoff ends only once the headset itself has been gone for 3 s. While it's still connected, this is a
-/// blip or a deliberate pick of those speakers: the KEF stays off, and we keep watching in case it leaves.
+/// the built-in speakers while they connect, and taking the KEF back then yanks the sound off them.
+/// The decision is `judgeHeadsetLeave` (Rules.swift): the headset gone for 3 s ends the handoff; with it
+/// still connected, a move within 15 s of reaching it is a blip, later 5 s elsewhere is a choice.
 var headsetWatch = 0
 func watchHeadsetLeaving(_ d: AudioObjectID) {
   headsetWatch += 1
   let token = headsetWatch
-  var goneFor = 0, noted = false
+  let since = Date()
+  var goneSince: Date?, noted = false
   func check() {
     guard token == headsetWatch, handedOff, defaultOutput() == d else { return }   // superseded
     let uid = prefs.string(forKey: "handoffUID") ?? ""
-    if let h = device(uid: uid), isAlive(h) {
-      goneFor = 0
-      if !noted { noted = true; log("output -> \(name(d)) while \(handoffTarget) is still connected: speaker stays off") }
-    } else {
-      goneFor += 1
-      if goneFor >= 3 { handedOff = false; log("handoff ended: \(handoffTarget) gone, \(name(d)) chosen"); update("headset gone"); return }
+    let present = device(uid: uid).map(isAlive) ?? false
+    let now = Date()
+    if present { goneSince = nil } else if goneSince == nil { goneSince = now }
+    switch judgeHeadsetLeave(sinceOnHeadset: now.timeIntervalSince(handoffOnHeadsetAt), headsetPresent: present,
+                             onOtherFor: now.timeIntervalSince(since), headsetGoneFor: goneSince.map { now.timeIntervalSince($0) } ?? 0) {
+    case .headsetGone:
+      handedOff = false; log("handoff ended: \(handoffTarget) gone, \(name(d)) chosen"); update("headset gone")
+      return
+    case .movedAway:
+      // A device picked on purpose (an interface not on the handoff list) keeps the sound; the speaker just wakes.
+      let keep = isDeliberate(d)
+      handedOff = false; log("handoff ended: output stayed on \(name(d))\(keep ? ", left as the output" : "")")
+      if keep { keepOutput = true }
+      update("headset gone")
+      if !active { keepOutput = false }   // still locked: the next unlock is a fresh start
+      return
+    case .wait:
+      if present && !noted {
+        noted = true; handoffParked = true
+        log("output -> \(name(d)) while \(handoffTarget) is still connected: speaker stays off for now")
+        noteActivity("Paused: \(handoffTarget) is still connected", symbol: "headphones")
+      }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { check() }
   }
@@ -361,6 +408,7 @@ func device(uid: String) -> AudioObjectID? {
 /// Menu bar "Use speaker": end any handoff, power on, and make the KEF the output.
 func useSpeaker() {
   handedOff = false
+  keepOutput = false
   forceDefault = true
   speakerPoweredOn()
   let wasActive = active
@@ -372,6 +420,8 @@ func useSpeaker() {
   reconcile()
 }
 var forceDefault = false
+/// The handoff ended on a device you picked (not on the handoff list): the speaker wakes, the output stays.
+var keepOutput = false
 
 /// Speaker, audio device or desk display changed in Settings: drop what we hold and re-evaluate.
 func identityChanged(_ why: String) {
@@ -425,6 +475,7 @@ func reconcile() {
     let vanished = found == nil && lastSeenDevice != 0
     lastSeenDevice = found ?? 0
     if vanished {
+      kefGoneAt = Date()
       // Its listeners go with it: a device ID can come back later (coreaudiod restart), and must be watched afresh.
       unwatchFormat(); kefDeviceGone()
       kefVanished()   // auto-standby? see StayOn.swift
@@ -436,7 +487,10 @@ func reconcile() {
     }
   }
   guard active, let dev = found else { return }
-  if wantDefault { if setOutput || forceDefault { makeDefault(dev) }; wantDefault = false; forceDefault = false }
+  if wantDefault {
+    if forceDefault || (setOutput && !keepOutput) { makeDefault(dev) }
+    wantDefault = false; forceDefault = false; keepOutput = false
+  }
   watchFormat(dev)
   enforceFormat(dev)
   guard keepAlive, stream == nil else { return }
@@ -510,6 +564,23 @@ func isDocked() -> Bool {
   return deskDisplayHere()
 }
 
+/// First run on a laptop: one external display besides the built-in one is very likely the desk. Without
+/// a desk display KEFControl acts "at any location", which on a laptop means turning the speaker on away from it.
+/// (A Mac without a built-in display is left at any location: its only screen says nothing about a desk.)
+func adoptDeskDisplayIfObvious() {
+  guard dockDisplay.isEmpty else { return }
+  var builtIn = false, external: [(CGDirectDisplayID, String)] = []
+  for s in NSScreen.screens {
+    guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
+    let id = CGDirectDisplayID(n.uint32Value)
+    if CGDisplayIsBuiltin(id) != 0 { builtIn = true } else { external.append((id, s.localizedName)) }
+  }
+  guard builtIn, external.count == 1, let (id, name) = external.first else { return }
+  prefs.set(displayKey(id), forKey: "dockDisplay"); prefs.set(name, forKey: "dockDisplayName")
+  displaysChanged()
+  log("first run: desk display \(name)")
+}
+
 /// Desk display presence with hysteresis while the speaker is on: a monitor can drop off the bus for
 /// a moment (a DisplayPort link retrain, the screen blanking and coming back) without anyone leaving.
 /// Seen: a monitor vanished for under a second, and the speaker went standby, then usb.
@@ -531,6 +602,7 @@ private func deskDisplayHere() -> Bool {
 }
 
 var awake = true
+var wokeAt = Date.distantPast
 var sessionActive = true
 
 /// The speaker's source right now (asked, not remembered), or nil if it doesn't answer in time.
@@ -555,12 +627,14 @@ var sigterm: DispatchSourceSignal?   // kept alive for the app's lifetime
 var handoffVolume = 0
 
 /// Turn the speaker on for a power-on decision (source usb, then the power-on volume).
-func powerOnSpeaker(force: Bool, gen: Int) {
+/// `why`: update()'s reason. Only the end of a handoff gets the volume from before the headset back.
+func powerOnSpeaker(force: Bool, gen: Int, why: String) {
   let handover = kvmMode && prefs.bool(forKey: "kvmHandedOver")
   let startVol = powerOnVolume()
+  let handoffEnded = ["headset gone", "speaker chosen", "use speaker"].contains(why)
   apiQueue.async {
-    let back = handoffVolume; handoffVolume = 0
-    let vol = back > 0 ? back : startVol
+    let back = handoffVolume; handoffVolume = 0   // always used up: a lock in between starts afresh
+    let vol = handoffEnded && back > 0 ? back : startVol
     // Someone streaming on another source: leave it, as lock and sleep do ("Use speaker" still takes it).
     // Already on usb (an app restart, a long display blink): keep the level the user has.
     let src = currentSourceSync(timeout: 2)
@@ -575,7 +649,7 @@ func autoPowerTurnedOn() {
   log("settings: follow lock on while in use: turning the speaker on")
   speakerPoweredOn()
   wantDefault = true
-  powerOnSpeaker(force: false, gen: bumpPowerGen())
+  powerOnSpeaker(force: false, gen: bumpPowerGen(), why: "follow lock")
   reconcile()
 }
 
@@ -597,11 +671,13 @@ func update(_ why: String, syncOff: Bool = false) {
     speakerPoweredOn()
     wantDefault = true
     standbyPending = false
-    if autoPower { powerOnSpeaker(force: why == "use speaker", gen: gen); noteActivity(on: true, why: why) }
+    // No speaker chosen yet (first run): nothing to turn on.
+    if autoPower && !host.isEmpty { powerOnSpeaker(force: why == "use speaker", gen: gen, why: why); noteActivity(on: true, why: why) }
   } else {
     log("OFF (\(why))")
     wantDefault = false
     forceDefault = false
+    keepOutput = false
     stopStream()
     // Only reached if we were on, i.e. we were docked at home moments ago, so the
     // speaker is very likely reachable. If not (e.g. undocked and left), one quick try, then give up.
@@ -648,7 +724,7 @@ wnc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: 
   }
   update("sleep", syncOff: true)
 }
-wnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in awake = true; update("wake") }
+wnc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in awake = true; wokeAt = Date(); update("wake") }
 wnc.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { _ in sessionActive = false; update("user switched out") }
 wnc.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in sessionActive = true; update("user switched in") }
 // Dock / undock = desk display appears or disappears.

@@ -105,6 +105,7 @@ final class Discovery: NSObject, ObservableObject, NetServiceBrowserDelegate, Ne
   prefs.set(label, forKey: "speakerLabel")
   let kefs = discovery.outputs.filter { $0.maker.uppercased().contains("KEF") }
   if kefs.count == 1 { prefs.set(kefs[0].name, forKey: "audioDevice") }
+  if old.isEmpty { adoptDeskDisplayIfObvious() }   // first run only: a later speaker change keeps the desk as set
   identityChanged("speaker")
   model.reset()
 }

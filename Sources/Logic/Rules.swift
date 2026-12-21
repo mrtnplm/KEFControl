@@ -62,6 +62,28 @@ struct DisplayGrace {
   }
 }
 
+// MARK: headset handoff (see main.swift)
+/// While handed off, the output moved from the headset to something that doesn't count as one.
+enum HeadsetLeave: Equatable {
+  /// Not decided yet: a blip while AirPods connect, or a headset that may be back in a moment.
+  case wait
+  /// The headset itself has been gone for 3 s: the speaker comes back and takes the output.
+  case headsetGone
+  /// The headset is still connected, but the output has stayed elsewhere: a choice. The speaker comes back.
+  case movedAway
+}
+/// - sinceOnHeadset: seconds since the output last arrived on the headset (or the handoff started).
+/// - headsetPresent: the handoff's headset is still connected.
+/// - onOtherFor: seconds the output has been on the other device.
+/// - headsetGoneFor: seconds the headset has been missing (0 while it's here).
+/// AirPods blip through the Mac's own speakers for a second or two while they connect: within `blip`
+/// seconds of reaching the headset that's not a choice. Later, `settle` seconds elsewhere is.
+func judgeHeadsetLeave(sinceOnHeadset: TimeInterval, headsetPresent: Bool, onOtherFor: TimeInterval,
+                       headsetGoneFor: TimeInterval, blip: TimeInterval = 15, settle: TimeInterval = 5) -> HeadsetLeave {
+  if !headsetPresent { return headsetGoneFor >= 3 ? .headsetGone : .wait }
+  return sinceOnHeadset >= blip && onOtherFor >= settle ? .movedAway : .wait
+}
+
 // MARK: USB self-repair (see USBRecovery.swift)
 let savitechVendorID = 0x262A
 /// The speaker's USB chip (Savitech Bravo HD) stuck in its firmware loader: "Bravo HD FW Update", or any

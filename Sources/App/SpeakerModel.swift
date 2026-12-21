@@ -43,6 +43,8 @@ final class SpeakerModel: ObservableObject {
   @Published var handedOff = false { didSet { if handedOff && !oldValue { handedOffAt = Date() } } }
   var handedOffAt = Date.distantPast
   @Published var handoffTarget = ""
+  /// Handed off, but the output moved off the headset while it's still connected (main.swift `handoffParked`).
+  @Published var handoffParked = false
   @Published var pending: Pending?          // an action in flight, shown until the speaker confirms it
   @Published var pendingSource: String?     // optimistic source selection
   /// A short message in the header after something didn't work ("Couldn't switch to TV"), cleared after a few seconds.
@@ -171,6 +173,7 @@ final class SpeakerModel: ObservableObject {
     format = currentFormatText()
     handedOff = handoffEnabled && main_handedOff()
     handoffTarget = main_handoffTarget()
+    handoffParked = handedOff && main_handoffParked()
     refreshSeq &+= 1
     let seq = refreshSeq
     let s = host.isEmpty ? nil : await KEF.get("settings:/kef/play/physicalSource") as? String
@@ -283,3 +286,4 @@ final class SpeakerModel: ObservableObject {
 // main.swift globals, read through functions so the model stays the only UI state
 func main_handedOff() -> Bool { handedOff }
 func main_handoffTarget() -> String { handoffTarget }
+func main_handoffParked() -> Bool { handoffParked }
