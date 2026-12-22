@@ -31,13 +31,21 @@ func renderPreviews(to dir: String) {
     v.layoutSubtreeIfNeeded(); w.setContentSize(v.fittingSize); v.setFrameSize(v.fittingSize)
     try? await Task.sleep(nanoseconds: 200_000_000)
     v.layoutSubtreeIfNeeded(); v.setFrameSize(v.fittingSize)   // exactly the content: no empty band at an edge
-    let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: rep)
+    // Always @2x (README art), whatever screen this Mac has right now.
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width * 2), pixelsHigh: Int(v.bounds.height * 2),
+                               bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                               bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = v.bounds.size
+    v.cacheDisplay(in: v.bounds, to: rep)
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent(file))
     w.orderOut(nil)
   }
   Task {
     for _ in 0..<6 { await model.refresh(); if model.reachable { break }; try? await Task.sleep(nanoseconds: 2_000_000_000) }
-    if let n = prefs.string(forKey: "previewName") { model.name = n }   // README screenshots: -previewName "KEF LSX II"
+    if let n = prefs.string(forKey: "previewName") { model.name = n }
+    // README art looks the same wherever it's rendered: away from the desk there's no USB device to read.
+    if model.format == nil { model.format = "48 kHz · 24-bit" }
+    model.muted = false   // README screenshots: -previewName "KEF LSX II"
     discovery.scan()
     try? await Task.sleep(nanoseconds: 6_500_000_000)
     model.activity = [ActivityItem(text: "Turned on when you unlocked", symbol: "lock.open", date: Date().addingTimeInterval(-300))]
@@ -49,12 +57,17 @@ func renderPreviews(to dir: String) {
     }
     await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "main-dark.png", dark: true)
     if let t = model.tune {
-      await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Treble"), "tune-treble.png", dark: false)
-      await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Desk"), "tune-desk-dark.png", dark: true)
-      await shot(TuningPanel(tune: t, onChange: { _ in }, selected: "Bass"), "tune-bass.png", dark: false)
+      await shot(SoundCard(tune: t, onChange: { _ in }, previewExpanded: true), "tune-open.png", dark: false)
+      await shot(SoundCard(tune: t, onChange: { _ in }, previewExpanded: true), "tune-open-dark.png", dark: true)
+      var stand = t; stand.deskMode = false; stand.wallMode = false; stand.bass = "standard"; stand.treble = 0
+      await shot(SoundCard(tune: stand, onChange: { _ in }, previewExpanded: true), "tune-stand.png", dark: false)
     }
     model.source = "standby"; model.handedOff = true; model.handoffTarget = "AirPods Pro"
+    let onActivity = model.activity
+    let off = activityText(on: false, why: "output -> AirPods Pro")
+    model.activity = [ActivityItem(text: off.text, symbol: off.symbol, date: Date().addingTimeInterval(-120))]
     await shot(MainView(model: model, discovery: discovery, previewTips: false) {}, "standby-light.png", dark: false)
+    model.activity = onActivity
     // The update card, in each state (release notes from the changelog's 1.3 section).
     let um = Updates.shared.model
     let md = (try? String(contentsOfFile: "CHANGELOG.md", encoding: .utf8))?.components(separatedBy: "\n## ").dropFirst().first ?? ""

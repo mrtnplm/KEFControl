@@ -59,10 +59,10 @@
     <td width="50%"><img src="docs/screenshots/activity.png" alt="Settings, Behaviour tab, with Recent activity"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/tuning.png" alt="Treble slider in the tuning panel"></td>
+    <td width="50%"><img src="docs/screenshots/tuning.png" alt="The Sound card opened: placement, desk and wall trim, bass and treble"></td>
     <td width="50%" valign="middle">
       <h3>Your sound, saved on the speaker</h3>
-      Tell it where the speaker stands with <b>Stand</b>, <b>Desk</b> or <b>Wall</b>, switch on <b>Night</b> for lighter bass after dark, and fine-tune desk, wall, bass and treble. Changes go straight to the speaker, so they hold for every source, and <b>Undo</b> is right there.
+      One line in the menu says how the speaker is tuned. Open it to tell it where the speaker stands (<b>Stand</b>, <b>Desk</b> or <b>Wall</b>), trim the bass boost that spot adds, and set bass and treble. Changes go straight to the speaker, so they hold for every source, and <b>Reset</b> brings back how KEF tuned it.
     </td>
   </tr>
   <tr>
@@ -70,7 +70,7 @@
       <h3>Steps aside for your headphones</h3>
       Pick AirPods or a headset as the output and the speaker goes to standby. Switch back and it's on again.
     </td>
-    <td width="50%"><img src="docs/screenshots/handoff.png" alt="Standby while AirPods Pro is the output, with a Use speaker button"></td>
+    <td width="50%"><img src="docs/screenshots/handoff.png" alt="Paused for AirPods Pro, with a Use speaker button"></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/settings.png" alt="Settings, Speaker tab, in dark mode"></td>
@@ -97,8 +97,8 @@
 - **Shared monitor (KVM).** If your monitor switches between computers and the speaker is on its USB, the speaker follows the monitor. See [Monitor with a KVM switch](#monitor-with-a-kvm-switch).
 - **Two clear volumes.** The menu's slider is the speaker's own volume, live, even when you change it with the remote or KEF Connect. **Volume at power-on** is where it starts each time, shown as a small tick on the slider.
 - **Headset handoff.** Standby while headphones are the output, back on when you switch back.
-- **Speaker tuning.** Placement presets, Night, desk and wall compensation, bass extension and treble, saved on the speaker.
-- **Sources.** USB, Wi-Fi, Bluetooth, TV and Optical. When something else is playing, **Use This Mac** brings it back in one click.
+- **Speaker tuning.** Placement with its desk or wall trim, bass extension and treble, saved on the speaker.
+- **Sources.** USB, Wi-Fi, Bluetooth, TV and Optical, one click apart.
 - **Quick control.** Right-click the menu bar icon for power, sources, mute and Quit. Scroll on it for volume. Optionally, the keyboard's volume keys set the speaker's volume.
 - **Keeps itself up to date,** signed and notarized, with one click.
 - **Light on your Mac.** It follows the speaker's own live updates instead of polling, and goes quiet while the Mac is locked or asleep.

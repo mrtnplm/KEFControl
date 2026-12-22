@@ -352,3 +352,37 @@ struct ValueMenu<T: Hashable>: View {
     .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
   }
 }
+
+/// The system segmented control, stretched to its width with equal segments (SwiftUI's sizes to its labels on
+/// macOS). `selected` nil shows no segment selected (e.g. a custom tuning no preset matches).
+struct FillSegments: NSViewRepresentable {
+  let labels: [String]
+  let selected: Int?
+  var helps: [String] = []
+  var label = ""
+  let onSelect: (Int) -> Void
+
+  func makeNSView(context: Context) -> NSSegmentedControl {
+    let c = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: context.coordinator,
+                               action: #selector(Coordinator.changed(_:)))
+    c.segmentDistribution = .fillEqually
+    c.controlSize = .small
+    c.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+    c.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    c.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    c.setAccessibilityLabel(label)
+    return c
+  }
+  func updateNSView(_ c: NSSegmentedControl, context: Context) {
+    context.coordinator.onSelect = onSelect
+    for (i, h) in helps.enumerated() where i < c.segmentCount { c.setToolTip(h, forSegment: i) }
+    if let s = selected { if c.selectedSegment != s { c.selectedSegment = s } }
+    else if c.selectedSegment >= 0 { c.setSelected(false, forSegment: c.selectedSegment) }
+  }
+  func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
+  final class Coordinator: NSObject {
+    var onSelect: (Int) -> Void
+    init(onSelect: @escaping (Int) -> Void) { self.onSelect = onSelect }
+    @objc func changed(_ c: NSSegmentedControl) { if c.selectedSegment >= 0 { onSelect(c.selectedSegment) } }
+  }
+}

@@ -101,8 +101,6 @@ struct MainView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var sourceLabel: String { sources.first { $0.id == model.source }?.label ?? model.source.capitalized }
-  var shortFormat: String? { model.format?.components(separatedBy: " · ").first }
-  var formatIsLocked: Bool { model.format == "48 kHz · 24-bit" }
 
   var statusText: String {
     if model.away { return deskSwitchedAway() ? "Monitor is on another computer" : "Away from your desk" }
@@ -113,10 +111,11 @@ struct MainView: View {
     if model.pending == .sleeping { return "Going to standby…" }
     if !model.reachable { return "Not reachable" }
     if model.isOn {
-      if model.source == "usb" { return shortFormat.map { "On · USB · \($0)" } ?? "On · USB" }
+      // The picker right below shows the source; say what only the header can.
+      if model.source == "usb" { return model.format.map { "On · \($0)" } ?? "On" }
       return "On · \(sourceLabel)"
     }
-    if model.handedOff { return model.handoffParked ? "Paused · \(model.handoffTarget) still connected" : "Standby · \(model.handoffTarget)" }
+    if model.handedOff { return model.handoffParked ? "Paused · \(model.handoffTarget) still connected" : "Paused for \(model.handoffTarget)" }
     return "Standby"
   }
   /// Green on, gray at rest (standby, away), accent while busy, orange when something needs a look,
@@ -404,15 +403,6 @@ struct MainView: View {
 
   var standbyPanel: some View {
     VStack(spacing: 8) {
-      if model.handedOff {
-        HStack(spacing: 8) {
-          Image(systemName: "headphones").foregroundStyle(.secondary)
-            .bounceOnAppear(when: Date().timeIntervalSince(model.handedOffAt) < 5)   // only just handed off, not on every open
-          Text(model.handoffParked ? "Paused: \(model.handoffTarget) is still connected" : "Paused while \(model.handoffTarget) is the output").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            .lineLimit(1).truncationMode(.middle)
-          Spacer()
-        }
-      }
       Button { Haptics.done(); model.setPower(true) } label: {
         HStack(spacing: 8) {
           if model.pending == .waking {
@@ -432,8 +422,7 @@ struct MainView: View {
       .disabled(model.busy)
       .keyboardShortcut(.defaultAction)
     }
-    .padding(12)
-    .cardBackground()
+    .padding(.vertical, 2)
   }
 
   var sourcePicker: some View {
@@ -474,39 +463,11 @@ struct MainView: View {
     .cardBackground()
   }
 
-  var audioCard: some View {
-    Card(title: "Audio") {
-      if model.source != "usb" {
-        // Playing from something else: say so, and offer the way back in one click.
-        SettingRow(symbol: sources.first { $0.id == model.source }?.icon ?? "hifispeaker", color: .gray,
-                   title: "Playing from \(sourceLabel)", detail: "Sound from this Mac isn't playing") {
-          Button("Use This Mac") { Haptics.tick(); model.setSource("usb") }
-            .controlSize(.small).disabled(model.pendingSource != nil)
-        }
-      }
-      if model.source == "usb" {
-        SettingRow(symbol: "waveform", color: .blue, title: "Signal from this Mac",
-                   detail: formatIsLocked ? (lockFormat ? "Locked · apps can't change the rate" : "Clean 24-bit stream") : "An app changed the format") {
-          Button { if !formatIsLocked { openSettings() } } label: {
-            HStack(spacing: 4) {
-              Text(model.format ?? "–")
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                .contentTransition(.numericText())
-              if !formatIsLocked { Text("Fix").font(.system(size: 11, weight: .semibold)).foregroundStyle(.orange) }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(Capsule().fill((formatIsLocked ? Color.green : Color.orange).opacity(0.18)))
-            .animation(.snappy, value: model.format)
-          }
-          .buttonStyle(PressScale())
-          .disabled(formatIsLocked)
-          .help(formatIsLocked ? "What the Mac sends the speaker over USB" : "Turn on Lock to 48 kHz · 24-bit in Settings")
-          .accessibilityLabel(formatIsLocked ? "Format \(model.format ?? "unknown")" : "Format changed. Open Settings to fix")
-        }
-      }
-      if let tune = model.tune {
-        TuningPanel(tune: tune) { model.setTune($0) }
-      }
+  /// The source picker already says where the sound comes from and the header shows the format, so the
+  /// only thing left here is the speaker's tuning.
+  @ViewBuilder var audioCard: some View {
+    if let tune = model.tune {
+      SoundCard(tune: tune) { model.setTune($0) }
     }
   }
 

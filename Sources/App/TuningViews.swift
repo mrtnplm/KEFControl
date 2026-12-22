@@ -13,8 +13,8 @@ func dbText(_ v: Double) -> String {
   return String(format: "%+g dB", v).replacingOccurrences(of: "-", with: "−")
 }
 
-/// Where the speaker stands: the presets above the tiles. They set the desk and wall compensation on or
-/// off and keep the dB you fine-tuned (or start at −3 dB), so a preset never throws your tuning away.
+/// Where the speaker stands. Sets the desk and wall compensation on or off and keeps the dB you fine-tuned
+/// (or starts at −3 dB), so switching never throws your tuning away.
 enum Placement: String, CaseIterable {
   case stand, desk, wall
   var title: String { switch self { case .stand: "Stand"; case .desk: "Desk"; case .wall: "Wall" } }
@@ -44,191 +44,141 @@ enum Placement: String, CaseIterable {
   }
 }
 
-/// Placement presets and Night, then four tiles (Desk · Wall · Bass · Treble). Clicking a tile opens its
-/// editor underneath. A preset can be undone for a few seconds.
-struct TuningPanel: View {
+/// The speaker's tuning, folded into one line that says what it is ("Desk −6 dB · Extra bass"). Open, it's a
+/// short form: placement, the trim that placement uses, bass, treble. Every change is written to the speaker
+/// at once (signed), so there's nothing to save; Reset brings bass and treble back to how KEF tuned it.
+struct SoundCard: View {
   let tune: SpeakerModel.Tune
   let onChange: (SpeakerModel.Tune) -> Void
-  @State var selected: String? = nil
-  @State private var undo: (tune: SpeakerModel.Tune, what: String, id: Int)?
-  @State private var undoID = 0
-  @Namespace private var ns
+  /// Preview renders open it without touching the saved choice.
+  var previewExpanded: Bool? = nil
+  @AppStorage("soundExpanded", store: prefs) private var savedExpanded = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var expanded: Bool { previewExpanded ?? savedExpanded }
 
-  /// Apply a preset and offer to take it back.
-  func applyPreset(_ t: SpeakerModel.Tune, _ what: String) {
-    guard t != tune else { return }
-    Haptics.tick()
-    undoID += 1
-    let id = undoID
-    undo = (tune, what, id)
-    onChange(t)
-    Task { try? await Task.sleep(nanoseconds: 6_000_000_000); if undo?.id == id { withAnimation(.snappy) { undo = nil } } }
-  }
-
-  var presets: some View {
-    HStack(spacing: 8) {
-      Picker("Placement", selection: Binding<Placement?>(get: { Placement.of(tune) }, set: { p in
-        if let p { applyPreset(p.apply(to: tune), "\(p.title) placement") }
-      })) {
-        ForEach(Placement.allCases, id: \.self) { p in
-          Text(p.title).tag(Optional(p)).help(p.help)
-        }
-      }
-      .pickerStyle(.segmented).labelsHidden().controlSize(.small)
-      .fixedSize()
-      .help("Where the speaker stands. Desk and Wall keep the dB you set in their tiles.")
-      Spacer(minLength: 4)
-      // Night: less deep bass, for late hours or thin walls. Bass is the only thing it changes.
-      Toggle(isOn: Binding(get: { tune.bass == "less" }, set: { on in
-        var t = tune; t.bass = on ? "less" : "standard"; applyPreset(t, on ? "Night" : "Night off")
-      })) {
-        Label("Night", systemImage: tune.bass == "less" ? "moon.fill" : "moon")
-          .contentTransition(.symbolEffect(.replace))
-      }
-      .toggleStyle(.button).controlSize(.small)
-      .help("Night: less deep bass, for late hours or thin walls")
+  static func summary(_ t: SpeakerModel.Tune) -> String {
+    var parts: [String] = []
+    switch (t.deskMode, t.wallMode) {
+    case (true, true): parts.append("Desk & wall")
+    case (true, false): parts.append("Desk \(dbText(t.desk))")
+    case (false, true): parts.append("Wall \(dbText(t.wall))")
+    default: parts.append("Stand")
     }
+    if t.bass != "standard" { parts.append("\(t.bass.capitalized) bass") }
+    if t.treble != 0 { parts.append("Treble \(dbText(t.treble))") }
+    if parts.count == 1 { parts.append("as KEF tuned it") }
+    return parts.joined(separator: " · ")
   }
+  let bassLevels = ["less", "standard", "extra"]
+  var isKEFTuning: Bool { tune.bass == "standard" && tune.treble == 0 }
+
+  func change(_ edit: (inout SpeakerModel.Tune) -> Void) { var t = tune; edit(&t); if t != tune { onChange(t) } }
 
   var body: some View {
-    VStack(spacing: 8) {
-      presets
+    VStack(alignment: .leading, spacing: 0) {
+      Button {
+        Haptics.tick()
+        withAnimation(.snappy(duration: 0.3)) { savedExpanded.toggle() }
+      } label: {
+        HStack(spacing: 10) {
+          IconTile(symbol: "slider.horizontal.3", color: .indigo)
+          VStack(alignment: .leading, spacing: 1) {
+            Text("Sound").font(.system(size: 12.5))
+            Text(Self.summary(tune)).font(.system(size: 10.5)).foregroundStyle(.secondary)
+              .lineLimit(1).truncationMode(.tail)
+              .contentTransition(.opacity).animation(.snappy, value: Self.summary(tune))
+          }
+          Spacer(minLength: 6)
+          Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .hoverBackground(radius: Radius.inner(padding: 2))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(PressScale())
+      .accessibilityLabel("Sound")
+      .accessibilityValue(Self.summary(tune))
+      .accessibilityHint(expanded ? "Hides the tuning" : "Shows the tuning")
+      .help(expanded ? "Hide the tuning" : "Tune the speaker for where it stands")
+
+      if expanded {
+        form
+          .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 10)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
+      }
+    }
+    .padding(2)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .cardBackground()
+  }
+
+  var form: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      row("Placement") {
+        FillSegments(labels: Placement.allCases.map(\.title), selected: Placement.of(tune).flatMap { Placement.allCases.firstIndex(of: $0) },
+                     helps: Placement.allCases.map(\.help), label: "Placement") { i in
+          let p = Placement.allCases[i]
+          if p != Placement.of(tune) { Haptics.tick(); onChange(p.apply(to: tune)) }
+        }
+      }
+      // Only the trim the placement uses: a stand needs none.
+      if tune.deskMode {
+        trim("Desk", value: tune.desk, help: "How much of the bass boost a desk adds to take away") { v in change { $0.desk = v } }
+      }
+      if tune.wallMode {
+        trim("Wall", value: tune.wall, help: "How much of the bass boost a wall behind adds to take away") { v in change { $0.wall = v } }
+      }
+      row("Bass") {
+        FillSegments(labels: ["Less", "Standard", "Extra"], selected: bassLevels.firstIndex(of: tune.bass), label: "Bass") { i in
+          if bassLevels[i] != tune.bass { Haptics.tick(); change { $0.bass = bassLevels[i] } }
+        }
+        .help("How deep the speaker plays. Less suits small rooms and late nights.")
+      }
+      row("Treble") {
+        HStack(spacing: 8) {
+          TuneSlider(value: tune.treble, range: -3...3, step: 0.25, origin: 0, label: "Treble") { v in change { $0.treble = v } }
+          valueText(dbText(tune.treble))
+        }
+        .help("Brighter or softer highs. 0 dB is how KEF tuned it.")
+      }
       HStack(spacing: 6) {
-        tile("Desk", "rectangle.split.3x1", tune.deskMode ? dbText(tune.desk) : "Off", active: tune.deskMode)
-        tile("Wall", "square.split.bottomrightquarter", tune.wallMode ? dbText(tune.wall) : "Off", active: tune.wallMode)
-        tile("Bass", "waveform.path.ecg", tune.bass.capitalized, active: true)
-        tile("Treble", "waveform", dbText(tune.treble), active: true)
-      }
-      if let selected {
-        editor(selected)
-          .padding(10)
-          .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.045)))
-          .transition(.opacity)
-          .id(selected)
-      } else if let u = undo {
-        HStack(spacing: 6) {
-          Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-          Text(u.what).font(.system(size: 11)).foregroundStyle(.secondary)
-          Button("Undo") { Haptics.tick(); onChange(u.tune); withAnimation(.snappy) { undo = nil } }
-            .buttonStyle(.borderless).controlSize(.small).font(.system(size: 11, weight: .medium))
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .transition(.opacity)
-      } else {
-        Text("Click a tile to fine-tune · saved on the speaker").font(.system(size: 10.5)).foregroundStyle(.secondary)
-          .frame(maxWidth: .infinity, alignment: .center)
-          .transition(.opacity)
-      }
-    }
-    .animation(.snappy(duration: 0.25), value: selected)
-    .animation(.snappy(duration: 0.25), value: undo?.id)
-  }
-
-  func tile(_ id: String, _ icon: String, _ value: String, active: Bool) -> some View {
-    TuneTile(id: id, icon: icon, value: value, active: active, selected: selected == id, ns: ns) {
-      Haptics.tick()
-      selected = selected == id ? nil : id
-    }
-  }
-
-  @ViewBuilder func editor(_ id: String) -> some View {
-    switch id {
-    case "Desk":
-      compensation(title: "Desk mode", hint: "Trims the bass boost a desk adds",
-                   on: tune.deskMode, value: tune.desk,
-                   setOn: { var t = tune; t.deskMode = $0; onChange(t) },
-                   setValue: { var t = tune; t.desk = $0; t.deskMode = true; onChange(t) })
-    case "Wall":
-      compensation(title: "Wall mode", hint: "Trims the bass boost a wall behind adds",
-                   on: tune.wallMode, value: tune.wall,
-                   setOn: { var t = tune; t.wallMode = $0; onChange(t) },
-                   setValue: { var t = tune; t.wall = $0; t.wallMode = true; onChange(t) })
-    case "Bass":
-      VStack(alignment: .leading, spacing: 8) {
-        editorTitle("Bass extension", value: tune.bass.capitalized)
-        Picker("Bass extension", selection: Binding(get: { tune.bass }, set: { b in var t = tune; t.bass = b; onChange(t) })) {
-          Text("Less").tag("less"); Text("Standard").tag("standard"); Text("Extra").tag("extra")
-        }
-        .pickerStyle(.segmented).labelsHidden().controlSize(.small)
-        Text("How deep the speaker plays. Less suits small rooms or late nights.").font(.system(size: 11)).foregroundStyle(.secondary)
-      }
-    default:
-      VStack(alignment: .leading, spacing: 8) {
-        editorTitle("Treble", value: dbText(tune.treble), reset: tune.treble != 0 ? { var t = tune; t.treble = 0; onChange(t) } : nil)
-        TuneSlider(value: tune.treble, range: -3...3, step: 0.25, origin: 0, labels: ("−3", "+3"), label: "Treble") {
-          var t = tune; t.treble = $0; onChange(t)
-        }
-        Text("Brighter or softer highs. 0 dB is how KEF tuned it.").font(.system(size: 11)).foregroundStyle(.secondary)
-      }
-    }
-  }
-
-  /// Title, a Reset that shows only when there's something to reset, and the value.
-  func editorTitle(_ title: String, value: String, reset: (() -> Void)? = nil) -> some View {
-    HStack {
-      Text(title).font(.system(size: 12, weight: .medium))
-      Spacer()
-      if let reset {
-        Button("Reset") { Haptics.tick(); reset() }
-          .buttonStyle(.borderless).controlSize(.small).font(.system(size: 11))
-          .help("Back to 0 dB")
-          .transition(.opacity)
-      }
-      Text(value).font(.system(size: 12, weight: .semibold).monospacedDigit())
-        .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: value)
-    }
-  }
-
-  func compensation(title: String, hint: String, on: Bool, value: Double,
-                    setOn: @escaping (Bool) -> Void, setValue: @escaping (Double) -> Void) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack {
-        Text(title).font(.system(size: 12, weight: .medium))
+        Text("Saved on the speaker").font(.system(size: 10.5)).foregroundStyle(.tertiary)
         Spacer()
-        Text(on ? dbText(value) : "Off").font(.system(size: 12, weight: .semibold).monospacedDigit())
-          .foregroundStyle(on ? .primary : .secondary)
-          .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: value)
-        MiniSwitch(isOn: Binding(get: { on }, set: { setOn($0) }))
-      }
-      TuneSlider(value: value, range: -10...0, step: 0.5, origin: 0, labels: ("−10 dB", "0"), enabled: on, label: title, onChange: setValue)
-      Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
-    }
-  }
-}
-
-struct TuneTile: View {
-  let id: String, icon: String, value: String
-  let active: Bool, selected: Bool
-  let ns: Namespace.ID
-  let action: () -> Void
-  @State private var hover = false
-  var body: some View {
-    Button(action: action) {
-      VStack(spacing: 3) {
-        Image(systemName: icon).font(.system(size: 11))
-          .foregroundStyle(selected ? Color.accentColor : (hover ? .primary : .secondary))
-        Text(value).font(.system(size: 11.5, weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75)
-          .foregroundStyle(active ? .primary : .secondary)
-          .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: value)
-        Text(id).font(.system(size: 10)).foregroundStyle(.secondary)
-      }
-      .frame(maxWidth: .infinity).padding(.vertical, 6)
-      .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-        .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(hover ? 0.09 : 0.05)))
-      .overlay {
-        if selected {
-          RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 1.5)
-            .matchedGeometryEffect(id: "tuneSelection", in: ns)
+        if !isKEFTuning {
+          Button("Reset") { Haptics.tick(); change { $0.bass = "standard"; $0.treble = 0 } }
+            .buttonStyle(.borderless).controlSize(.small).font(.system(size: 11))
+            .help("Bass and treble back to how KEF tuned it. Placement stays.")
+            .transition(.opacity)
         }
       }
+      .animation(.snappy, value: isKEFTuning)
     }
-    .buttonStyle(PressScale())
-    .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
-    .help("Adjust \(id.lowercased())")
-    .accessibilityLabel(id)
-    .accessibilityValue(value)
-    .accessibilityHint(selected ? "Closes the editor" : "Opens the editor")
-    .accessibilityAddTraits(selected ? .isSelected : [])
+    .animation(.snappy(duration: 0.25), value: tune.deskMode)
+    .animation(.snappy(duration: 0.25), value: tune.wallMode)
+  }
+
+  func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+    HStack(spacing: 10) {
+      Text(title).font(.system(size: 11.5)).foregroundStyle(.secondary).frame(width: 62, alignment: .leading)
+      content().frame(maxWidth: .infinity)
+    }
+  }
+  func trim(_ title: String, value: Double, help: String, set: @escaping (Double) -> Void) -> some View {
+    row(title) {
+      HStack(spacing: 8) {
+        TuneSlider(value: value, range: -10...0, step: 0.5, origin: 0, label: "\(title) trim", onChange: set)
+        valueText(dbText(value))
+      }
+      .help(help)
+    }
+    .transition(.opacity)
+  }
+  func valueText(_ s: String) -> some View {
+    Text(s).font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(.secondary)
+      .frame(width: 54, alignment: .trailing)
+      .contentTransition(.numericText()).animation(.snappy(duration: 0.15), value: s)
+      .accessibilityHidden(true)
   }
 }
 
