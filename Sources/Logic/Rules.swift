@@ -16,13 +16,19 @@ enum StandbyVerdict: Equatable {
   case again
 }
 
-/// - quiet: seconds since the later of our power-on and the last sound change.
+/// - onFor: seconds since our last power-on (the hard floor: its idle clock restarts there).
 /// - autoMinutes: the speaker's auto-standby, nil for never or unknown.
 /// - sinceRewake: seconds since our last re-wake, nil if none.
-func judgeStandby(quiet: TimeInterval, autoMinutes: Int?, sinceRewake: TimeInterval?, present: Bool) -> StandbyVerdict {
+/// - present: someone is at the Mac (see isPresent).
+///
+/// Sound from other apps is no evidence either way: an app opening or closing a silent stream (calls,
+/// muted video, Windows App) looks like sound to us but not to the speaker, and made a real auto-standby
+/// look "by hand" (2026-12-22, after 22 "quiet" minutes). Being wrong that way leaves the speaker dead and
+/// the sound on the Mac's own speakers; being wrong the other way costs one more press (then `.again`).
+func judgeStandby(onFor: TimeInterval, autoMinutes: Int?, sinceRewake: TimeInterval?, present: Bool) -> StandbyVerdict {
   if let r = sinceRewake, r < 120 { return .again }
   // A minute of slack: its clock and ours don't start at the same instant.
-  guard let mins = autoMinutes, quiet >= Double(mins) * 60 - 60 else { return .byHand }
+  guard let mins = autoMinutes, onFor >= Double(mins) * 60 - 60 else { return .byHand }
   return present ? .rewake : .rest
 }
 

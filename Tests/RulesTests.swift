@@ -2,28 +2,32 @@ import XCTest
 
 final class StayOnTests: XCTestCase {
   func testOffAgainRightAfterARewakeIsMeant() {
-    XCTAssertEqual(judgeStandby(quiet: 3600, autoMinutes: 30, sinceRewake: 60, present: true), .again)
-    XCTAssertEqual(judgeStandby(quiet: 3600, autoMinutes: 30, sinceRewake: 119, present: false), .again)
+    XCTAssertEqual(judgeStandby(onFor: 3600, autoMinutes: 30, sinceRewake: 60, present: true), .again)
+    XCTAssertEqual(judgeStandby(onFor: 3600, autoMinutes: 30, sinceRewake: 119, present: false), .again)
   }
   func testAnOldRewakeDoesNotCount() {
-    XCTAssertEqual(judgeStandby(quiet: 3600, autoMinutes: 30, sinceRewake: 600, present: true), .rewake)
+    XCTAssertEqual(judgeStandby(onFor: 3600, autoMinutes: 30, sinceRewake: 600, present: true), .rewake)
   }
   func testNoAutoStandbyMeansByHand() {
-    XCTAssertEqual(judgeStandby(quiet: 7200, autoMinutes: nil, sinceRewake: nil, present: true), .byHand)
+    XCTAssertEqual(judgeStandby(onFor: 7200, autoMinutes: nil, sinceRewake: nil, present: true), .byHand)
   }
-  func testSoonerThanItsAutoStandbyMeansByHand() {
-    XCTAssertEqual(judgeStandby(quiet: 10 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .byHand)
-    XCTAssertEqual(judgeStandby(quiet: 28 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .byHand)
+  func testSoonerThanItsAutoStandbyAfterPowerOnMeansByHand() {
+    XCTAssertEqual(judgeStandby(onFor: 10 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .byHand)
+    XCTAssertEqual(judgeStandby(onFor: 28 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .byHand)
+  }
+  func testAppSoundDoesNotMakeItByHand() {
+    // 2026-12-22: on for 112 min, an app's stream changed 22 min before the vanish. It was its auto-standby.
+    XCTAssertEqual(judgeStandby(onFor: 112 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .rewake)
   }
   func testAMinuteOfSlack() {
-    XCTAssertEqual(judgeStandby(quiet: 29 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .rewake)
+    XCTAssertEqual(judgeStandby(onFor: 29 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .rewake)
   }
   func testAutoStandbyWithSomeoneHereRewakes() {
-    XCTAssertEqual(judgeStandby(quiet: 31 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .rewake)
+    XCTAssertEqual(judgeStandby(onFor: 31 * 60, autoMinutes: 30, sinceRewake: nil, present: true), .rewake)
   }
   func testAutoStandbyWithNobodyHereRests() {
     // The unattended, unlocked Mac: before, this re-woke the speaker all night.
-    XCTAssertEqual(judgeStandby(quiet: 31 * 60, autoMinutes: 30, sinceRewake: nil, present: false), .rest)
+    XCTAssertEqual(judgeStandby(onFor: 31 * 60, autoMinutes: 30, sinceRewake: nil, present: false), .rest)
   }
   func testAutoStandbyModes() {
     XCTAssertEqual(autoStandbyMinutes(fromMode: "standby_20mins"), 20)

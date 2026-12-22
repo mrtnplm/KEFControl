@@ -635,6 +635,7 @@ func powerOnSpeaker(force: Bool, gen: Int, why: String) {
   apiQueue.async {
     let back = handoffVolume; handoffVolume = 0   // always used up: a lock in between starts afresh
     let vol = handoffEnded && back > 0 ? back : startVol
+    if handoffEnded && back > 0 { log("volume from before the headset: \(back)") }
     // Someone streaming on another source: leave it, as lock and sleep do ("Use speaker" still takes it).
     // Already on usb (an app restart, a long display blink): keep the level the user has.
     let src = currentSourceSync(timeout: 2)

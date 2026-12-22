@@ -7,8 +7,9 @@
 //
 // When the KEF's audio device vanishes while we're on, we look again a few seconds later (a KVM
 // handover, a display blink or our own USB restart explain most vanishings) and ask the speaker:
-//  - standby, and quiet (no power-on, no sound from any other app) for at least its auto-standby
-//    time: auto-standby → turn it back on.
+//  - standby, and on for at least its auto-standby time since our power-on: auto-standby → turn it
+//    back on. Sound from other apps isn't used: we can't hear it, and a silent stream opening or closing
+//    (a call app, a muted video) looked like sound and made a real auto-standby look "by hand" (2026-12-22).
 //  - standby sooner than that: someone turned it off (remote, KEF Connect, button) → leave it off.
 //  - standby again within 2 minutes of us turning it back on: they mean it → leave it off.
 //  - another source (Bluetooth, Wi-Fi…): someone chose it → leave it (until it's back on usb).
@@ -24,7 +25,6 @@
 // Safety net: a power-on whose retries all failed (the device never appeared) is retried from the
 // 10 s poll, at most once a minute.
 import AppKit
-import CoreAudio
 import Foundation
 
 /// Turned off (or switched away) by hand while we're on: don't turn it back on until the next power-on.
@@ -37,12 +37,6 @@ private var check: DispatchWorkItem?
 private var checkTries = 0
 private var lastSafetyCheck = Date.distantPast
 private var checking = false
-/// When other apps started or stopped playing (sampled every 10 s). Auto-standby counts from the later
-/// of the last such change and our power-on. Changes, not "is playing": some apps keep a silent stream
-/// open all day (seen: Windows App), which says nothing about sound.
-private var soundChanges: [Date] = []
-private var playingPIDs: Set<pid_t>?
-private var vanishedAt: Date?
 /// In standby by its own auto-standby while nobody was here: back on when someone is.
 private(set) var resting = false
 private var presenceTimer: Timer?
@@ -77,7 +71,6 @@ func kefCameBack() {
 /// The KEF's audio device just vanished (from reconcile).
 func kefVanished() {
   guard active, !leftOff else { return }
-  vanishedAt = Date()
   cancelCheck()
   scheduleCheck(after: decideAfter)
 }
@@ -98,45 +91,12 @@ private func retryCheck() {
 
 /// From the 10 s poll.
 func stayOnPoll() {
-  sampleSound()
   // Safety net, only for a power-on that never came through. A vanish after it came is kefVanished's.
   guard active, !leftOff, !seenSinceWake, check == nil, !checking, findDevice() == nil else { return }
   let since = lastWake ?? .distantPast
   guard Date().timeIntervalSince(since) > 60, Date().timeIntervalSince(lastSafetyCheck) > 60 else { return }
   lastSafetyCheck = Date()
   decide("missing")
-}
-
-/// Apps other than us that are playing right now (any output device).
-private func othersPlaying() -> Set<pid_t> {
-  var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                     mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-  var size: UInt32 = 0
-  let sys = AudioObjectID(kAudioObjectSystemObject)
-  var out = Set<pid_t>()
-  guard AudioObjectGetPropertyDataSize(sys, &a, 0, nil, &size) == noErr, size > 0 else { return out }
-  var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-  guard AudioObjectGetPropertyData(sys, &a, 0, nil, &size, &ids) == noErr else { return out }
-  let me = ProcessInfo.processInfo.processIdentifier
-  for p in ids {
-    var pa = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyPID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    var pid: pid_t = 0; var s = UInt32(MemoryLayout<pid_t>.size)
-    guard AudioObjectGetPropertyData(p, &pa, 0, nil, &s, &pid) == noErr, pid != me else { continue }
-    var ra = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningOutput, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    var running: UInt32 = 0; s = UInt32(MemoryLayout<UInt32>.size)
-    if AudioObjectGetPropertyData(p, &ra, 0, nil, &s, &running) == noErr, running != 0 { out.insert(pid) }
-  }
-  return out
-}
-private func sampleSound() {
-  // Only while the KEF is here: streams stopping because it vanished aren't anyone playing.
-  guard active, findDevice() != nil else { playingPIDs = nil; return }
-  let now = othersPlaying()
-  if let before = playingPIDs, before != now {
-    soundChanges.append(Date())
-    if soundChanges.count > 20 { soundChanges.removeFirst() }
-  }
-  playingPIDs = now
 }
 
 private enum Block { case none, wait, never }
@@ -176,36 +136,37 @@ private func decide(_ why: String) {
       }
       guard src == "standby" else {
         if src == "usb" { log("speaker on usb but its audio device is missing (\(why))") }   // USB trouble: see USBRecovery
-        else { leftOff = true; log("speaker switched to \(src): left alone until it's back on usb or the next power-on") }
+        else {
+          leftOff = true; log("speaker switched to \(src): left alone until it's back on usb or the next power-on")
+          noteActivity("Switched to \(sources.first { $0.id == src }?.label ?? src.capitalized) on the speaker", symbol: "arrow.left.arrow.right")
+        }
         return
       }
       let now = Date()
       if why == "vanished" {
-        // Auto-standby can't come sooner than its time after the last power-on or sound (its idle
-        // clock restarts on both). Changes in the last 15 s before the vanish may be the vanish itself.
-        let cutoff = (vanishedAt ?? now).addingTimeInterval(-15)
-        let lastSound = soundChanges.last(where: { $0 < cutoff })
-        let quietSince = max(lastWake ?? .distantPast, lastSound ?? .distantPast)
-        let quiet = now.timeIntervalSince(quietSince)
+        // Auto-standby can't come sooner than its time after our power-on (its idle clock restarts there).
+        let onFor = now.timeIntervalSince(lastWake ?? .distantPast)
         // Only a vanish can be "again": the device came back after the re-wake and went once more.
-        switch judgeStandby(quiet: quiet, autoMinutes: autoMins, sinceRewake: lastRewake.map { now.timeIntervalSince($0) },
+        switch judgeStandby(onFor: onFor, autoMinutes: autoMins, sinceRewake: lastRewake.map { now.timeIntervalSince($0) },
                             present: userPresent()) {
         case .again:
           leftOff = true
           log("speaker went to standby again right after being turned back on: left off until the next power-on")
+          noteActivity("Turned off on the speaker: left off", symbol: "power")
           return
         case .byHand:
           leftOff = true
-          log(String(format: "speaker went to standby after %.0f min quiet (auto-standby %@): turned off by hand, left off until the next power-on",
-                     quiet / 60, autoMins.map { "\($0) min" } ?? "off"))
+          log(String(format: "speaker went to standby %.0f min after power-on (auto-standby %@): turned off by hand, left off until the next power-on",
+                     onFor / 60, autoMins.map { "\($0) min" } ?? "off"))
+          noteActivity("Turned off on the speaker: left off", symbol: "power")
           return
         case .rest:
-          log(String(format: "speaker went to standby by itself after %.0f min quiet, and nobody is at the Mac: it comes back on when you do", quiet / 60))
+          log(String(format: "speaker went to standby by itself (on %.0f min), and nobody is at the Mac: it comes back on when you do", onFor / 60))
           noteActivity("Resting: nobody at the Mac", symbol: "moon.zzz")
           startResting()
           return
         case .rewake:
-          log(String(format: "speaker went to standby by itself after %.0f min quiet (its %d min auto-standby): turning it back on", quiet / 60, autoMins ?? 0))
+          log(String(format: "speaker went to standby by itself (on %.0f min, its %d min auto-standby): turning it back on", onFor / 60, autoMins ?? 0))
           lastRewake = now
           noteActivity("Turned back on after its auto-standby", symbol: "arrow.clockwise")
         }
