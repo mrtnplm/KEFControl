@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.2 (2026-12-22)
+
+### Changed
+- **A calmer menu.** The speaker's tuning folds into one line, **Sound**, that says how it's set ("Desk −6 dB · Extra bass"). Click it for placement, the desk or wall trim, bass and treble, each on its own labeled row. The placement presets, the Night button and the tiles did the same jobs twice, so they're gone (Night is **Bass → Less**).
+- **Each thing is said once.** The audio format moved to the status line ("On · 48 kHz · 24-bit"), the source sits only in the source picker, and a headset pause reads "Paused for AirPods Pro" in the header, with **Use speaker** right below it.
+- **When the speaker is turned off on the speaker itself** (or switched to another source), the menu now says so. Before, only the log did.
+
+### Fixed
+- **The speaker comes back after its own auto-standby, even if an app touched the sound.** KEFControl used to time the speaker's idle clock from the last time any app started or stopped playing. A call app or a muted video opening a silent stream reset that clock, so a real auto-standby looked like someone had turned the speaker off, and the sound moved to the Mac's own speakers. Now only the time since KEFControl turned the speaker on counts. If you did turn it off by hand, it may come back once; turn it off again and it stays off.
+
 ## 1.6.1 (2026-12-21)
 
 ### Fixed
